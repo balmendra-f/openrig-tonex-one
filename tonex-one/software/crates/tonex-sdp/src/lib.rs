@@ -23,8 +23,8 @@ pub const NAMB_ADDR: u32 = 0x2027_D000;
 /// OCRAM image must stay inside this window (fw link_fw.ld; v1.3.53+ uses its whole 136 KB flash
 /// slot). Past it is the USB DMA region.
 const OCRAM_IMAGE_MAX: usize = 0x2_2000;
-pub const BUNDLED_FW_VER: (u8, u8, u8) = (1, 3, 68);
-pub const BUNDLED_FW_VERSION: &str = "v1.3.68";
+pub const BUNDLED_FW_VER: (u8, u8, u8) = (1, 3, 73);
+pub const BUNDLED_FW_VERSION: &str = "v1.3.73";
 
 /// Supported IK Multimedia i.MX RT1061 hardware targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
