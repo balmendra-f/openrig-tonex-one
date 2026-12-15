@@ -2018,6 +2018,8 @@ pub enum TonexEvent {
     TypeMemAck { slot: Option<u8>, part: u8, ok: bool },
     /// Answer to [`TonexMidi::request_cold_ping`] (Firmware v1.3.19+).
     ColdPing { result: u8, token: u32 },
+    /// Full-size TONEX Pedal (`ik129`) `ik125` front-panel diagnostic reply (`0x0C 0x00` -> `0x0D`).
+    Ik125Panel(Ik125PanelStatus),
     /// Three-loop SDRAM looper state (Firmware v1.3.20+).
     /// `state`: 0 empty, 1 recording, 2 playing, 3 muted.
     /// Each loop is `(state, output level, input level, length in 0.1 s)`; `tone` is each loop's
@@ -2057,6 +2059,20 @@ pub enum TonexEvent {
     Blocks { active_slot: u8, blocks: Vec<BlockRecord> },
     Block(BlockRecord),
     Params { first: u8, values: Vec<u8> },
+}
+
+/// Live front-panel telemetry reported by a full-size TONEX Pedal (`ik129`) over SysEx `0x0D`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Ik125PanelStatus {
+    pub uart_idx: u8,
+    pub ready: bool,
+    pub knobs_valid: u8,
+    pub btns: u16,
+    pub rx_ok: u16,
+    pub rx_crc_err: u8,
+    pub rx_overruns: u8,
+    pub knobs: [u8; 5],
+    pub diag_override: bool,
 }
 
 /// The pedal's auto-save setting (Firmware v1.3.6+).
@@ -3021,6 +3037,12 @@ impl TonexMidi {
     /// Call SDRAM cold-code ping stub (Firmware v1.3.19+).
     pub fn request_cold_ping(&mut self) -> Result<()> {
         self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x0A, 0xF7]).map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Queries the full-size TONEX Pedal (`ik129`) `ik125` front-panel status (`0x0C 0x00` -> `0x0D`).
+    /// ToneX One replies `PedalError(0x0C, UnknownCommand)`, which the editor uses to tell boards apart.
+    pub fn request_ik125_status(&mut self) -> Result<()> {
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x0C, 0x00, 0xF7]).map_err(|e| anyhow!("{e}"))
     }
 
     /// On-pedal SDRAM 3-loop looper control (Firmware v1.3.20+): `op` is one of the `LOOPER_*`
@@ -4291,6 +4313,27 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                     result: bytes[5] & 0x7F,
                     token: unpack_u32_7(&bytes[6..11]),
                 });
+            }
+            0x0D if bytes.len() >= 25 => {
+                let btns = (bytes[8] as u16 & 0x7F) | ((bytes[9] as u16 & 0x7F) << 7);
+                let rx_ok = (bytes[14] as u16 & 0x7F) | ((bytes[15] as u16 & 0x7F) << 7);
+                return Some(TonexEvent::Ik125Panel(Ik125PanelStatus {
+                    uart_idx: bytes[5] & 0x7F,
+                    ready: (bytes[6] & 1) != 0,
+                    knobs_valid: bytes[7] & 0x7F,
+                    btns,
+                    rx_ok,
+                    rx_crc_err: bytes[16] & 0x7F,
+                    rx_overruns: bytes[17] & 0x7F,
+                    knobs: [
+                        bytes[18] & 0x7F,
+                        bytes[19] & 0x7F,
+                        bytes[20] & 0x7F,
+                        bytes[21] & 0x7F,
+                        bytes[22] & 0x7F,
+                    ],
+                    diag_override: (bytes[23] & 1) != 0,
+                }));
             }
             0x5C if bytes.len() >= 21 => {
                 let mut loops = [(0u8, 0u8, 127u8, 0u16); 3];
@@ -6768,6 +6811,41 @@ mod session_tests {
             *events.lock().unwrap(),
             vec!["input_closed", "sent_sdp", "output_closed"]
         );
+    }
+
+    #[test]
+    fn parses_ik125_panel_diag_reply() {
+        let mut msg = vec![
+            0xF0, 0x7D, 0x4E, 0x32, 0x0D, // header + reply cmd
+            1,    // uart_idx
+            1,    // ready
+            0x1F, // knobs_valid
+            0x08, 0x00, // btns (bit 3 = FS A pressed)
+            0x20, 0x01, // tx_bytes
+            0x40, 0x02, // rx_bytes
+            35, 0, // rx_ok = 35
+            0, // rx_crc_err
+            0, // rx_overruns
+            64, 50, 60, 70, 100, // knobs 0..4
+            0, // diag_override
+            0xF7,
+        ];
+        assert_eq!(msg.len(), 25);
+        match parse_incoming(&msg) {
+            Some(TonexEvent::Ik125Panel(st)) => {
+                assert_eq!(st.uart_idx, 1);
+                assert!(st.ready);
+                assert_eq!(st.knobs_valid, 0x1F);
+                assert_eq!(st.btns, 0x08);
+                assert_eq!(st.rx_ok, 35);
+                assert_eq!(st.rx_crc_err, 0);
+                assert_eq!(st.knobs, [64, 50, 60, 70, 100]);
+                assert!(!st.diag_override);
+            }
+            other => panic!("expected Ik125Panel, got {other:?}"),
+        }
+        msg.truncate(20);
+        assert!(parse_incoming(&msg).is_none());
     }
 
     fn pack_7bit_test(src: &[u8]) -> Vec<u8> {

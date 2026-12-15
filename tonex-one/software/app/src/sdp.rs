@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use tonex_sdp::{
-    boot_ram_firmware_with_timeout, is_sdp_present, BUNDLED_BOOT_STUB, BUNDLED_COLD_BIN, BUNDLED_FW_BIN,
-    BUNDLED_FW_VER, BUNDLED_FW_VERSION, BUNDLED_NAMB_BIN,
+    boot_ram_firmware_for_model, is_sdp_present, PedalModel, BUNDLED_BOOT_STUB, BUNDLED_COLD_BIN,
+    BUNDLED_FW_BIN, BUNDLED_FW_VER, BUNDLED_FW_VERSION, BUNDLED_NAMB_BIN,
 };
 
 #[derive(Debug, Clone)]
@@ -37,6 +37,7 @@ impl Default for BootProgress {
 
 pub struct FirmwareBootState {
     pub open: bool,
+    pub target_model: PedalModel,
     pub sdp_present: bool,
     pub last_sdp_check: Instant,
     sdp_bg_present: Arc<AtomicBool>,
@@ -58,6 +59,7 @@ impl FirmwareBootState {
     pub fn new() -> Self {
         let mut s = Self {
             open: false,
+            target_model: PedalModel::ToneXOne,
             sdp_present: false,
             last_sdp_check: Instant::now() - Duration::from_secs(10),
             sdp_bg_present: Arc::new(AtomicBool::new(false)),
@@ -153,6 +155,7 @@ impl FirmwareBootState {
     }
 
     pub fn start_ram_boot(&mut self, ctx: eframe::egui::Context, already_running_open_fw: bool) {
+        let model = self.target_model;
         {
             let Ok(mut p) = self.progress.lock() else { return };
             if p.running {
@@ -161,9 +164,9 @@ impl FirmwareBootState {
             p.running = true;
             p.fraction = 0.02;
             p.message = if already_running_open_fw {
-                "Rebooting ToneX One into SDP loader mode…".into()
+                format!("Rebooting {} into SDP loader mode…", model.label())
             } else {
-                "Looking for ToneX One in NXP SDP mode (1FC9:0135)…".into()
+                format!("Looking for {} in NXP SDP mode (1FC9:0135)…", model.label())
             };
             p.last_ok = None;
             p.last_err = None;
@@ -183,7 +186,7 @@ impl FirmwareBootState {
             } else {
                 Duration::from_secs(3)
             };
-            let res = boot_ram_firmware_with_timeout(BUNDLED_FW_BIN, BUNDLED_NAMB_BIN, timeout, &update);
+            let res = boot_ram_firmware_for_model(model, timeout, &update);
             if let Ok(mut p) = shared.lock() {
                 p.running = false;
                 match res {
@@ -191,7 +194,8 @@ impl FirmwareBootState {
                         p.fraction = 1.0;
                         p.message = "Booted into RAM! Waiting for USB Audio + MIDI…".into();
                         p.last_ok = Some(format!(
-                            "Open Firmware {BUNDLED_FW_VERSION} booted to RAM (HAB 0x{hab:08X}, zero flash writes)."
+                            "{} Open Firmware {BUNDLED_FW_VERSION} booted to RAM (HAB 0x{hab:08X}, zero flash writes).",
+                            model.label()
                         ));
                         p.finished_ok_at = Some(Instant::now());
                     }

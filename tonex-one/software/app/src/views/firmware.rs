@@ -6,7 +6,7 @@
 use crate::flash_backup::BackupStatus;
 use crate::flash_ops::{FlashOpKind, FlashOpStatus};
 use crate::intent::Intent;
-use crate::sdp::{FirmwareBootState, BUNDLED_FW_VERSION};
+use crate::sdp::{FirmwareBootState, PedalModel, BUNDLED_FW_VERSION};
 use crate::theme;
 use crate::tonex::TonexManager;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Stroke, Vec2};
@@ -423,16 +423,19 @@ pub fn show(
         fw.risk_accepted = false;
     }
 
+    let target = fw.target_model;
+    let ram_only = target.is_ram_only() || tonex.pedal_model.is_ram_only();
     let has_backup =
         fw.verified_backup_path.is_some() || matches!(backup_st, BackupStatus::Verified { .. });
-    let installed_same = tonex.fw_installed == Some(InstalledFirmware::Same);
-    let openrig_in_flash = tonex.fw_from_flash == Some(true)
-        || matches!(
-            tonex.fw_installed,
-            Some(InstalledFirmware::Same | InstalledFirmware::Different)
-        );
-    let already_installed = tonex.fw_from_flash == Some(true) || installed_same;
-    let install_unlocked = has_backup || openrig_in_flash;
+    let installed_same = !ram_only && tonex.fw_installed == Some(InstalledFirmware::Same);
+    let openrig_in_flash = !ram_only
+        && (tonex.fw_from_flash == Some(true)
+            || matches!(
+                tonex.fw_installed,
+                Some(InstalledFirmware::Same | InstalledFirmware::Different)
+            ));
+    let already_installed = !ram_only && (tonex.fw_from_flash == Some(true) || installed_same);
+    let install_unlocked = !ram_only && (has_backup || openrig_in_flash);
 
     // "Upgrade": Step 1 is done once the bundled firmware runs; continue with Step 3's confirmation.
     // Wait for `fw_installed` if no local backup is present so an existing OpenRig flash install
@@ -476,9 +479,49 @@ pub fn show(
                 FlashOpStatus::Running { kind: FlashOpKind::RestoreStock(_), .. }
             );
 
+            // ── Target Hardware Selector (ToneX One vs full-size TONEX Pedal) ──
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(0x13, 0x16, 0x1b))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x2b, 0x31, 0x3d)))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(CARD_PAD_X, 7))
+                .show(ui, |ui| {
+                    let inner_w = modal_w(ui.ctx()) - (CARD_PAD_X as f32) * 2.0;
+                    ui.set_min_width(inner_w);
+                    ui.set_max_width(inner_w);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Target Pedal:").strong().size(11.5).color(theme::MUTED));
+                        let is_pedal = target == PedalModel::TonexPedal;
+                        if ui
+                            .add_enabled(!busy, egui::SelectableLabel::new(!is_pedal, "ToneX One"))
+                            .on_hover_text("Compact ToneX One (16 MB SDRAM, RAM + Flash install)")
+                            .clicked()
+                            && is_pedal
+                        {
+                            out.push(Intent::SetPedalModel(PedalModel::ToneXOne));
+                        }
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::SelectableLabel::new(is_pedal, "TONEX Pedal (RAM-only)"),
+                            )
+                            .on_hover_text(
+                                "Full-size TONEX Pedal (ik129, 32 MB SDRAM, ik125 panel, 5-pin DIN MIDI IN — strictly RAM-only)",
+                            )
+                            .clicked()
+                            && !is_pedal
+                        {
+                            out.push(Intent::SetPedalModel(PedalModel::TonexPedal));
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+
             // ── Top Status Banner ─────────────────────────────────────────────
             let source_pill: Option<(String, Color32)> = if !connected {
-                None
+                ram_only.then(|| ("RAM-ONLY".into(), theme::CYAN))
+            } else if ram_only {
+                Some(("RAM-ONLY · STOCK SAFE".into(), theme::CYAN))
             } else {
                 match (tonex.fw_from_flash, tonex.fw_installed) {
                     (Some(true), _) => Some(("INSTALLED ON FLASH".into(), theme::OK)),
@@ -537,14 +580,14 @@ pub fn show(
             } else if fw.sdp_present {
                 (
                     theme::CYAN,
-                    "Pedal detected in SDP recovery mode".into(),
+                    format!("{} detected in SDP recovery mode", target.label()),
                     Some("Click Step 1 below to boot OpenRig into RAM.".into()),
                 )
             } else {
                 (
                     theme::WARN,
-                    "Waiting for ToneX One".into(),
-                    Some("Unplug USB-C, hold the stomp switch, and plug USB-C back in.".into()),
+                    format!("Waiting for {}", target.label()),
+                    Some(target.sdp_enter_instructions().into()),
                 )
             };
 
@@ -599,7 +642,9 @@ pub fn show(
                 } else if fw_ready_v24 {
                     format!("Reload {BUNDLED_FW_VERSION} in RAM")
                 } else if fw.sdp_present {
-                    format!("Boot {BUNDLED_FW_VERSION} to RAM")
+                    format!("Boot {} {BUNDLED_FW_VERSION} to RAM", target.label())
+                } else if target == PedalModel::TonexPedal {
+                    "Hold Footswitch B + Plug 9V DC to Enable".to_string()
                 } else {
                     "Hold Stomp + Plug USB-C to Enable".to_string()
                 };
@@ -648,7 +693,9 @@ pub fn show(
             step_connector(ui, fw_ready_v24 || fw_newer);
 
             // ── STEP 2: Stock Firmware Backup & Restore ───────────────────────
-            let s2_tone = if has_backup {
+            let s2_tone = if ram_only {
+                CardTone::Locked
+            } else if has_backup {
                 CardTone::Done
             } else if openrig_in_flash {
                 CardTone::Locked
@@ -658,7 +705,9 @@ pub fn show(
                 CardTone::Locked
             };
             step_card(ui, s2_tone, |ui| {
-                let (badge, badge_col) = if has_backup {
+                let (badge, badge_col) = if ram_only {
+                    ("RAM-ONLY", theme::CYAN)
+                } else if has_backup {
                     ("VERIFIED", theme::OK)
                 } else if openrig_in_flash {
                     ("OPTIONAL (UPGRADE)", theme::MUTED)
@@ -670,10 +719,17 @@ pub fn show(
                     "2",
                     s2_tone,
                     "Stock Firmware Backup",
-                    theme::TEXT,
+                    if ram_only { theme::MUTED } else { theme::TEXT },
                     badge,
                     badge_col,
                 );
+                if ram_only {
+                    inline_callout(
+                        ui,
+                        theme::CYAN,
+                        "TONEX Pedal (ik129) runs strictly in volatile RAM — QSPI flash read/write is disabled so your factory IK Multimedia firmware stays 100% untouched. Unplug 9V DC (or click Back to stock firmware above) anytime to return to stock.",
+                    );
+                } else {
                 ui.add(
                     egui::Label::new(
                         RichText::new(
@@ -825,17 +881,23 @@ pub fn show(
                 if let Some(note) = &fw.backup_notice {
                     inline_callout(ui, theme::WARN, note);
                 }
+                }
             });
 
-            let upgrade = connected && !fw_ready_v24 && tonex.fw_update_available();
-            step_connector(ui, install_unlocked && (fw_ready_v24 || fw_newer || upgrade));
+            let upgrade = !ram_only && connected && !fw_ready_v24 && tonex.fw_update_available();
+            step_connector(ui, !ram_only && install_unlocked && (fw_ready_v24 || fw_newer || upgrade));
 
             // ── STEP 3: Install OpenRig to Pedal (Reversible) ─────────────────
-            let rescue = !install_unlocked && fw_ready_v24 && ui.input(|i| i.modifiers.shift);
-            let f_enabled =
-                (fw_ready_v24 || upgrade) && (install_unlocked || rescue) && !busy && !fw.pending_upgrade;
+            let rescue = !ram_only && !install_unlocked && fw_ready_v24 && ui.input(|i| i.modifiers.shift);
+            let f_enabled = !ram_only
+                && (fw_ready_v24 || upgrade)
+                && (install_unlocked || rescue)
+                && !busy
+                && !fw.pending_upgrade;
 
-            let s3_tone = if install_done || (already_installed && fw_ready_v24) {
+            let s3_tone = if ram_only {
+                CardTone::Locked
+            } else if install_done || (already_installed && fw_ready_v24) {
                 CardTone::Done
             } else if install_unlocked && (fw_ready_v24 || upgrade) {
                 CardTone::ActiveCyan
@@ -843,7 +905,9 @@ pub fn show(
                 CardTone::Locked
             };
             step_card(ui, s3_tone, |ui| {
-                let (badge, badge_col) = if install_done || (already_installed && fw_ready_v24) {
+                let (badge, badge_col) = if ram_only {
+                    ("RAM-ONLY", theme::CYAN)
+                } else if install_done || (already_installed && fw_ready_v24) {
                     ("INSTALLED", theme::OK)
                 } else if !has_backup && openrig_in_flash {
                     ("UPDATE READY", theme::CYAN)
@@ -857,24 +921,29 @@ pub fn show(
                     "3",
                     s3_tone,
                     "Install OpenRig to Pedal",
-                    if install_unlocked || rescue { theme::TEXT } else { theme::MUTED },
+                    if !ram_only && (install_unlocked || rescue) { theme::TEXT } else { theme::MUTED },
                     badge,
                     badge_col,
                 );
+                let s3_desc = if ram_only {
+                    "Permanent flash install for full-size TONEX Pedal is intentionally disabled in this RAM-only release."
+                } else {
+                    "Boot standalone without a PC and keep presets on pedal. Reversible anytime via Step 2."
+                };
                 ui.add(
                     egui::Label::new(
-                        RichText::new(
-                            "Boot standalone without a PC and keep presets on pedal. Reversible anytime via Step 2.",
-                        )
-                        .size(11.5)
-                        .color(theme::MUTED),
+                        RichText::new(s3_desc)
+                            .size(11.5)
+                            .color(theme::MUTED),
                     )
                     .wrap(),
                 );
 
                 render_flash_op_status(ui, &flash_st, true, out);
 
-                let f_lbl = if install_running {
+                let f_lbl = if ram_only {
+                    "Disabled on TONEX Pedal (RAM-Only Mode)".to_string()
+                } else if install_running {
                     format!("Installing OpenRig {BUNDLED_FW_VERSION}…")
                 } else if rescue {
                     format!("Rescue Install {BUNDLED_FW_VERSION} (no backup)")

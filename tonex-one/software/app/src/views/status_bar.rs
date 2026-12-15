@@ -99,20 +99,39 @@ pub fn show(
             }
             ui.horizontal(|ui| {
                 let narrow = layout.size.x < 1100.0;
+                let model = tonex.pedal_model;
                 let fw = tonex
                     .fw_version_label()
-                    .map(|ver| {
-                        if narrow {
-                            format!("ToneX One · fw {ver}")
-                        } else {
-                            format!("ToneX One · fw {ver} · 14-Block DSP · 16 Amps · 16 Cabs")
+                    .map(|ver| match model {
+                        crate::sdp::PedalModel::ToneXOne => {
+                            if narrow {
+                                format!("ToneX One · fw {ver}")
+                            } else {
+                                format!("ToneX One · fw {ver} · 14-Block DSP · 16 Amps · 16 Cabs")
+                            }
+                        }
+                        crate::sdp::PedalModel::TonexPedal => {
+                            if narrow {
+                                format!("TONEX Pedal (RAM) · fw {ver}")
+                            } else {
+                                format!("TONEX Pedal (RAM) · fw {ver} · 32 MB SDRAM · ik125 Panel · 14-Block DSP · 16 Slots")
+                            }
                         }
                     })
-                    .unwrap_or_else(|| {
-                        if narrow {
-                            "ToneX One offline".into()
-                        } else {
-                            "ToneX One not connected (plug in via USB-C)".into()
+                    .unwrap_or_else(|| match model {
+                        crate::sdp::PedalModel::ToneXOne => {
+                            if narrow {
+                                "ToneX One offline".into()
+                            } else {
+                                "ToneX One not connected (plug in via USB-C)".into()
+                            }
+                        }
+                        crate::sdp::PedalModel::TonexPedal => {
+                            if narrow {
+                                "TONEX Pedal offline".into()
+                            } else {
+                                "TONEX Pedal not connected (hold Footswitch B + plug 9V DC, then Firmware → Step 1)".into()
+                            }
                         }
                     });
                 ui.label(small(fw));

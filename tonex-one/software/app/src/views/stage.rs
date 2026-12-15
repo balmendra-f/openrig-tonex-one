@@ -234,19 +234,36 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
         let connected = tonex.is_connected();
         let (setlist, unknown) = shown_setlist(tonex);
 
-        let mode = match footswitch(tonex) {
-            Footswitch::AB => "FOOTSWITCH: A/B".to_owned(),
-            Footswitch::Stomp => "FOOTSWITCH: STOMP BYPASS".to_owned(),
-            Footswitch::Cycle => format!("FOOTSWITCH: CYCLE ({})", cycle_slots(tonex).len()),
-            Footswitch::Looper => "FOOTSWITCH: LOOPER".to_owned(),
-            Footswitch::Pedalboard => "FOOTSWITCH: PEDALBOARD".to_owned(),
+        let is_tonex_pedal = tonex.pedal_model == crate::sdp::PedalModel::TonexPedal;
+        let mode = if is_tonex_pedal {
+            if footswitch(tonex) == Footswitch::Looper {
+                "TONEX PEDAL · LOOPER (A/B/C)".to_owned()
+            } else {
+                format!("TONEX PEDAL · BANK {:02} (A/B/C)", slot / 3 + 1)
+            }
+        } else {
+            match footswitch(tonex) {
+                Footswitch::AB => "FOOTSWITCH: A/B".to_owned(),
+                Footswitch::Stomp => "FOOTSWITCH: STOMP BYPASS".to_owned(),
+                Footswitch::Cycle => format!("FOOTSWITCH: CYCLE ({})", cycle_slots(tonex).len()),
+                Footswitch::Looper => "FOOTSWITCH: LOOPER".to_owned(),
+                Footswitch::Pedalboard => "FOOTSWITCH: PEDALBOARD".to_owned(),
+            }
         };
-        let mode_short = match footswitch(tonex) {
-            Footswitch::AB => "A/B".to_owned(),
-            Footswitch::Stomp => "STOMP".to_owned(),
-            Footswitch::Cycle => format!("CYCLE ({})", cycle_slots(tonex).len()),
-            Footswitch::Looper => "LOOPER".to_owned(),
-            Footswitch::Pedalboard => "PEDALBOARD".to_owned(),
+        let mode_short = if is_tonex_pedal {
+            if footswitch(tonex) == Footswitch::Looper {
+                "PEDAL · LOOPER".to_owned()
+            } else {
+                format!("BANK {:02}", slot / 3 + 1)
+            }
+        } else {
+            match footswitch(tonex) {
+                Footswitch::AB => "A/B".to_owned(),
+                Footswitch::Stomp => "STOMP".to_owned(),
+                Footswitch::Cycle => format!("CYCLE ({})", cycle_slots(tonex).len()),
+                Footswitch::Looper => "LOOPER".to_owned(),
+                Footswitch::Pedalboard => "PEDALBOARD".to_owned(),
+            }
         };
         let (looper_txt, looper_col) = looper_fold_label(tonex, "");
         let exit_label = if m.compact { "Exit" } else { "Exit Stage view" };
@@ -798,6 +815,61 @@ fn footswitch_bar(ui: &mut egui::Ui, tonex: &TonexManager, m: StageMetrics, nav_
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
+        if tonex.pedal_model == crate::sdp::PedalModel::TonexPedal && footswitch(tonex) != Footswitch::Looper {
+            // Full-size TONEX Pedal Stage bar: ◀ BANK · [A] · [B] · [C] · BANK ▶
+            let bank_id = egui::Id::new("stage_tonex_pedal_bank");
+            let last_slot_id = egui::Id::new("stage_tonex_pedal_last_slot");
+            let prev_slot: Option<u8> = ui.ctx().data(|d| d.get_temp(last_slot_id));
+            let mut bank: u8 = if prev_slot == Some(tonex.active_slot) {
+                ui.ctx().data(|d| d.get_temp(bank_id)).unwrap_or(tonex.active_slot / 3)
+            } else {
+                tonex.active_slot / 3
+            };
+            bank = bank.min(5);
+            ui.ctx().data_mut(|d| d.insert_temp(last_slot_id, tonex.active_slot));
+
+            let bank_w = if m.compact { 64.0 } else { 96.0 };
+            let fs_w = ((full - bank_w * 2.0 - gap * 4.0) / 3.0).max(56.0);
+            let prev_bank = if bank == 0 { 5 } else { bank - 1 };
+            let next_bank = (bank + 1) % 6;
+
+            if big_button(ui, bank_w, nav_h, "A+B", None, &format!("◀ B{:02}", prev_bank + 1), None, true)
+                .on_hover_text("Previous TONEX Pedal bank (physical: A + B)")
+                .clicked()
+            {
+                bank = prev_bank;
+            }
+            let letters = ['A', 'B', 'C'];
+            for i in 0..3u8 {
+                let s = bank * 3 + i;
+                let usable = (s as usize) < NUM_SLOTS && slot_usable(tonex, tonex.is_connected(), s as usize);
+                let active = usable && tonex.active_slot == s;
+                let cap = if m.compact {
+                    format!("{}", letters[i as usize])
+                } else if active {
+                    format!("{}  ·  ACTIVE (TAP: BYPASS)", letters[i as usize])
+                } else {
+                    format!("FOOTSWITCH {}", letters[i as usize])
+                };
+                let target = usable.then_some(s);
+                let resp = slot_btn(ui, fs_w, &cap, target, active && !tonex.bypass);
+                if usable && resp.clicked() {
+                    if active {
+                        out.push(Intent::Tonex(TonexIntent::ToggleBypass));
+                    } else {
+                        out.push(Intent::Tonex(TonexIntent::SelectSlot(s)));
+                    }
+                }
+            }
+            if big_button(ui, bank_w, nav_h, "B+C", None, &format!("B{:02} ▶", next_bank + 1), None, true)
+                .on_hover_text("Next TONEX Pedal bank (physical: B + C)")
+                .clicked()
+            {
+                bank = next_bank;
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(bank_id, bank));
+            return;
+        }
         match footswitch(tonex) {
             Footswitch::AB => {
                 let w = split(2.0);

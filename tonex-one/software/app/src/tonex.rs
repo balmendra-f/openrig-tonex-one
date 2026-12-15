@@ -1530,6 +1530,18 @@ pub struct TonexManager {
     pub valid_mask: u16,
     pub cpu_pct: u8,
     pub fw_ver: Option<(u8, u8, u8)>,
+    /// Active hardware model (`ToneX One` vs full-size `TONEX Pedal` `ik129`).
+    /// Auto-switches to `TonexPedal` when `ik125` replies to `0x0C 0x00`, or toggled manually.
+    pub pedal_model: tonex_sdp::PedalModel,
+    /// Latest `ik125` front-panel diagnostic report (`0x0D`) from a live TONEX Pedal.
+    pub ik125_panel: Option<tonex::Ik125PanelStatus>,
+    ik125_probed: bool,
+    /// Show the interactive full-size TONEX Pedal faceplate panel in the editor.
+    pub show_pedal_panel: bool,
+    /// Bank (0..5) being previewed on the TONEX Pedal faceplate (`None` = follow active slot).
+    pub pedal_bank_preview: Option<u8>,
+    /// Whether the TONEX Pedal faceplate knobs show the ALT layer.
+    pub pedal_alt_preview: bool,
     /// The running firmware was started from flash (installed) or loaded into RAM; `None` when
     /// unknown (firmware before v1.2.13).
     pub fw_from_flash: Option<bool>,
@@ -1932,6 +1944,12 @@ impl TonexManager {
             valid_mask: 0,
             cpu_pct: 0,
             fw_ver: None,
+            pedal_model: tonex_sdp::PedalModel::ToneXOne,
+            ik125_panel: None,
+            ik125_probed: false,
+            show_pedal_panel: true,
+            pedal_bank_preview: None,
+            pedal_alt_preview: false,
             fw_from_flash: None,
             fw_installed: None,
             usb_audio: None,
@@ -3503,6 +3521,9 @@ impl TonexManager {
                     self.handle_disconnect();
                     return;
                 }
+                if self.ik125_panel.is_some() {
+                    let _ = dev.request_ik125_status();
+                }
             }
         }
         self.pump_spectrum(Instant::now());
@@ -3519,6 +3540,13 @@ impl TonexManager {
                 TonexEvent::Telemetry(t) => self.apply_telemetry(t),
                 TonexEvent::InstalledFirmware(i) => self.fw_installed = Some(i),
                 TonexEvent::SdramStatus { .. } | TonexEvent::ColdPing { .. } => {}
+                TonexEvent::Ik125Panel(st) => {
+                    self.ik125_panel = Some(st);
+                    if st.uart_idx > 0 && self.pedal_model != tonex_sdp::PedalModel::TonexPedal {
+                        self.pedal_model = tonex_sdp::PedalModel::TonexPedal;
+                        self.show_pedal_panel = true;
+                    }
+                }
                 TonexEvent::LooperState { selected, mem_pct, restart, loops, tone, modes } => {
                     self.looper_sel = selected;
                     self.looper_mem = mem_pct;
@@ -3724,6 +3752,9 @@ impl TonexManager {
                         self.error = Some(e);
                     }
                 }
+                TonexEvent::PedalError { cmd: 0x0C, .. } => {
+                    // ToneX One doesn't implement ik129's `0x0C` front-panel probe; ignore cleanly.
+                }
                 TonexEvent::PedalError { cmd, code } => {
                     let refusal = self.pedal_session.on_error(cmd, code);
                     if let Some(line) = refusal.log {
@@ -3750,6 +3781,8 @@ impl TonexManager {
         self.fw_installed = None;
         self.fw_installed_asked = false;
         self.usb_audio = None;
+        self.ik125_panel = None;
+        self.ik125_probed = false;
     }
 
     fn apply_telemetry(&mut self, t: TonexTelemetry) {
@@ -3764,6 +3797,10 @@ impl TonexManager {
             }
             if boot_changed && tonex::PedalFw(next_ver).usb_audio_modes() {
                 let _ = dev.request_usb_audio();
+            }
+            if boot_changed && !self.ik125_probed {
+                self.ik125_probed = true;
+                let _ = dev.request_ik125_status();
             }
         }
         if boot_changed {
@@ -3790,6 +3827,7 @@ impl TonexManager {
             self.clear_pending_slot_sends();
             self.active_slot = new_slot;
             self.selected_slot = new_slot;
+            self.pedal_bank_preview = None;
             self.baseline = None;
             self.draft_replayed_slot = None;
             self.arm_readback_suppression(500);

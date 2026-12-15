@@ -11,6 +11,7 @@ pub mod stage;
 pub mod status_bar;
 pub mod tone3000;
 pub mod tonex;
+pub mod tonex_pedal_faceplate;
 pub mod top_bar;
 pub mod unsaved;
 

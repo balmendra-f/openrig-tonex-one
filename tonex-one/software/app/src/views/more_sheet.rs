@@ -40,11 +40,22 @@ pub fn show(
                 openrig_core::status_widgets::show_status_clock_and_battery(ui, None);
             });
         });
+        let model = tonex.pedal_model;
         let pedal = tonex
             .fw_version_label()
-            .map(|ver| format!("ToneX One connected · firmware {ver}"))
-            .unwrap_or_else(|| "ToneX One not connected (plug it in over USB-C)".into());
+            .map(|ver| format!("{} connected · firmware {ver}", model.label()))
+            .unwrap_or_else(|| format!("{} not connected (plug in via {})", model.label(), model.usb_port_name()));
         ui.label(RichText::new(pedal).size(12.5).color(if connected { theme::OK } else { theme::MUTED }));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Hardware:").size(12.0).color(theme::MUTED));
+            let is_pedal = model == crate::sdp::PedalModel::TonexPedal;
+            if ui.selectable_label(!is_pedal, "ToneX One").clicked() && is_pedal {
+                out.push(Intent::SetPedalModel(crate::sdp::PedalModel::ToneXOne));
+            }
+            if ui.selectable_label(is_pedal, "TONEX Pedal").clicked() && !is_pedal {
+                out.push(Intent::SetPedalModel(crate::sdp::PedalModel::TonexPedal));
+            }
+        });
 
         adaptive::sheet_heading(ui, "MIDI controller");
         ui.horizontal_wrapped(|ui| top_bar::midi_pills(ui, midi, controllers, connected, out));

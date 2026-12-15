@@ -156,6 +156,11 @@ impl RigModule for TonexOneRig {
     fn update(&mut self, ctx: &egui::Context, shell: &mut CoreShell) {
         self.tonex.set_fw_boot_active(self.fw_boot.is_running());
         self.tonex.pump();
+        if self.tonex.ik125_panel.is_some_and(|p| p.uart_idx > 0)
+            && self.fw_boot.target_model != crate::sdp::PedalModel::TonexPedal
+        {
+            self.fw_boot.target_model = crate::sdp::PedalModel::TonexPedal;
+        }
         if shell.demo_mode {
             crate::demo_scenes::maintain(&mut self.tonex);
         }
@@ -819,6 +824,14 @@ impl TonexOneRig {
                 };
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
             }
+            Intent::SetPedalModel(model) => {
+                self.tonex.pedal_model = model;
+                self.fw_boot.target_model = model;
+                self.tonex.pedal_bank_preview = None;
+                if model == crate::sdp::PedalModel::TonexPedal {
+                    self.tonex.show_pedal_panel = true;
+                }
+            }
             Intent::Tonex(crate::tonex::TonexIntent::BrowseTone3000 { slot, nam_unit }) => {
                 self.ui.tone3000.open = true;
                 self.ui.tone3000.tonex_target_slot = Some(slot);
@@ -834,6 +847,7 @@ impl TonexOneRig {
             Intent::Tonex(ti) => self.tonex.apply(ti),
             Intent::ControlAction(a) => run_control_action(&mut self.tonex, a),
             Intent::OpenFirmware => {
+                self.fw_boot.target_model = self.tonex.pedal_model;
                 self.fw_boot.refresh_backup_status();
                 self.fw_boot.sdp_present = crate::sdp::is_sdp_present();
                 self.fw_boot.confirm_install = false;
@@ -844,10 +858,12 @@ impl TonexOneRig {
                 self.fw_boot.confirm_install = false;
                 self.fw_boot.confirm_restore = false;
                 let was_connected = self.tonex.is_connected();
+                let model = self.fw_boot.target_model;
                 if was_connected && !self.tonex.can_reboot_to_sdp() {
                     let ver = self.tonex.fw_version_label().unwrap_or_else(|| "OpenRig".into());
                     self.fw_boot.fail(format!(
-                        "The installed {ver} can't switch the pedal to SDP mode by itself (v1.2.16 and later can). Unplug USB-C, press and hold the stomp footswitch, plug USB-C back in, release the footswitch once the ALT light turns blue, then click Step 1 again."
+                        "The installed {ver} can't switch the pedal to SDP mode by itself (v1.2.16 and later can). {}",
+                        model.sdp_enter_instructions()
                     ));
                 } else {
                     self.tonex.create_auto_backup("pre-fw-boot");
@@ -858,6 +874,12 @@ impl TonexOneRig {
                 }
             }
             Intent::FirmwareBackupStock => {
+                if self.tonex.pedal_model.is_ram_only() || self.fw_boot.target_model.is_ram_only() {
+                    self.fw_boot.backup_notice = Some(
+                        "TONEX Pedal (ik129) is currently strictly RAM-only — QSPI flash backup is disabled.".into(),
+                    );
+                    return;
+                }
                 self.fw_boot.confirm_install = false;
                 self.fw_boot.confirm_restore = false;
                 self.fw_boot.backup_notice = None;
@@ -894,6 +916,12 @@ impl TonexOneRig {
                     .then(|path| Intent::FilePicked(PickedFile::FirmwareBackupImport(path)));
             }
             Intent::FirmwareInstallOpenRig => {
+                if self.tonex.pedal_model.is_ram_only() || self.fw_boot.target_model.is_ram_only() {
+                    self.fw_boot.backup_notice = Some(
+                        "TONEX Pedal (ik129) is currently strictly RAM-only — QSPI flash install is disabled.".into(),
+                    );
+                    return;
+                }
                 self.fw_boot.confirm_install = false;
                 self.fw_boot.confirm_restore = false;
                 self.fw_boot.backup_notice = None;
@@ -912,6 +940,12 @@ impl TonexOneRig {
                 }
             }
             Intent::FirmwareRestoreStock => {
+                if self.tonex.pedal_model.is_ram_only() || self.fw_boot.target_model.is_ram_only() {
+                    self.fw_boot.backup_notice = Some(
+                        "TONEX Pedal (ik129) is currently strictly RAM-only — unplug 9V DC to return to stock firmware.".into(),
+                    );
+                    return;
+                }
                 self.fw_boot.confirm_install = false;
                 self.fw_boot.confirm_restore = false;
                 self.fw_boot.backup_notice = None;

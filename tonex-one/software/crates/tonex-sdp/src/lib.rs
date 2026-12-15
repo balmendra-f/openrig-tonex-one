@@ -26,11 +26,78 @@ const OCRAM_IMAGE_MAX: usize = 0x2_2000;
 pub const BUNDLED_FW_VER: (u8, u8, u8) = (1, 3, 68);
 pub const BUNDLED_FW_VERSION: &str = "v1.3.68";
 
+/// Supported IK Multimedia i.MX RT1061 hardware targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PedalModel {
+    /// Compact single-footswitch ToneX One (16 MB SDRAM, RAM + Flash install).
+    #[default]
+    ToneXOne,
+    /// Full-size TONEX Pedal (`ik129`: 32 MB SDRAM, 3 footswitches A/B/C, 5 knobs, 3 encoders,
+    /// 8-char 14-segment display via `ik125` MIMXRT1011, 5-pin DIN MIDI IN; strictly RAM-only).
+    TonexPedal,
+}
+
+impl PedalModel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ToneXOne => "ToneX One",
+            Self::TonexPedal => "TONEX Pedal",
+        }
+    }
+
+    pub fn is_ram_only(self) -> bool {
+        matches!(self, Self::TonexPedal)
+    }
+
+    pub fn sdram_mb(self) -> u32 {
+        match self {
+            Self::ToneXOne => 16,
+            Self::TonexPedal => 32,
+        }
+    }
+
+    pub fn usb_port_name(self) -> &'static str {
+        match self {
+            Self::ToneXOne => "USB-C",
+            Self::TonexPedal => "USB-B",
+        }
+    }
+
+    pub fn sdp_enter_instructions(self) -> &'static str {
+        match self {
+            Self::ToneXOne => {
+                "Unplug USB-C, press and hold the stomp footswitch, plug USB-C back in, release the footswitch once the ALT light turns blue, then try again."
+            }
+            Self::TonexPedal => {
+                "Unplug 9V DC power, press and hold Footswitch B (middle), plug 9V DC back in (with USB-B connected), then release Footswitch B and try again."
+            }
+        }
+    }
+
+    pub fn fw_bin(self) -> &'static [u8] {
+        match self {
+            Self::ToneXOne => BUNDLED_FW_BIN,
+            Self::TonexPedal => BUNDLED_IK129_FW_BIN,
+        }
+    }
+
+    pub fn cold_bin(self) -> &'static [u8] {
+        match self {
+            Self::ToneXOne => BUNDLED_COLD_BIN,
+            Self::TonexPedal => BUNDLED_IK129_COLD_BIN,
+        }
+    }
+}
+
 /// Compiled ToneX One Open Firmware binary (`nam-a2/fw/build/tonex_nam_a2.bin`) bundled in RAM.
 pub const BUNDLED_FW_BIN: &[u8] = include_bytes!("../../../assets/firmware/tonex_nam_a2.bin");
 /// SDRAM cold-code blob (`nam-a2/fw/build/tonex_nam_a2.cold.bin`), staged in OCRAM on RAM boot
 /// and written to QSPI `0x2_8000` on Step 3 install so cold flash boots load it directly via AHB.
 pub const BUNDLED_COLD_BIN: &[u8] = include_bytes!("../../../assets/firmware/tonex_nam_a2.cold.bin");
+/// Compiled full-size TONEX Pedal (`ik129`) RAM-only firmware binary (`nam-a2/fw/build_ik129/ik129.bin`).
+pub const BUNDLED_IK129_FW_BIN: &[u8] = include_bytes!("../../../assets/firmware/ik129.bin");
+/// Full-size TONEX Pedal (`ik129`) SDRAM cold-code blob (`nam-a2/fw/build_ik129/ik129.cold.bin`).
+pub const BUNDLED_IK129_COLD_BIN: &[u8] = include_bytes!("../../../assets/firmware/ik129.cold.bin");
 /// Default NAM A2-Lite capture weights loaded into OCRAM alongside the firmware.
 pub const BUNDLED_NAMB_BIN: &[u8] = include_bytes!("../../../assets/firmware/a2lite.namb");
 /// NXP i.MX RT1061 XIP ARM Thumb RAM-copy boot stub (`nam-a2/fw/build/boot_stub.bin`).
@@ -89,14 +156,18 @@ pub struct LoaderInfo {
 /// Opens the loader (waiting up to `timeout`, longer while a permission prompt is up) and reads
 /// its HAB status. Writes nothing to the pedal: the loader stays waiting for a download.
 pub fn read_loader_status(timeout: Duration, on_progress: &dyn Fn(f32, &str)) -> Result<LoaderInfo> {
-    let mut dev = open_loader(timeout, on_progress)?;
+    let mut dev = open_loader(PedalModel::ToneXOne, timeout, on_progress)?;
     let hab = dev.read_status()?;
     Ok(LoaderInfo { hab, transport: dev.describe() })
 }
 
 /// Waits up to `timeout` for the SDP loader and opens it. While the OS waits for the user to allow
 /// the app (Android), the wait extends to [`PERMISSION_WAIT`].
-fn open_loader(timeout: Duration, on_progress: &dyn Fn(f32, &str)) -> Result<Sdp<transport::HidSdp>> {
+fn open_loader(
+    model: PedalModel,
+    timeout: Duration,
+    on_progress: &dyn Fn(f32, &str),
+) -> Result<Sdp<transport::HidSdp>> {
     let mut deadline = Instant::now() + timeout;
     let mut asked = false;
     loop {
@@ -106,12 +177,16 @@ fn open_loader(timeout: Duration, on_progress: &dyn Fn(f32, &str)) -> Result<Sdp
                 if !asked {
                     asked = true;
                     deadline = deadline.max(Instant::now() + PERMISSION_WAIT);
-                    on_progress(0.05, "Allow OpenRig to use the ToneX One loader in the USB prompt…");
+                    on_progress(
+                        0.05,
+                        &format!("Allow OpenRig to use the {} loader in the USB prompt…", model.label()),
+                    );
                 }
                 if Instant::now() >= deadline {
                     bail!(
-                        "No USB permission for the ToneX One loader (1FC9:0135): the prompt wasn't answered.\n\
-                         Click Step 1 again and tap OK in the prompt. Tick \"Always open\" to skip it next time."
+                        "No USB permission for the {} loader (1FC9:0135): the prompt wasn't answered.\n\
+                         Click Step 1 again and tap OK in the prompt. Tick \"Always open\" to skip it next time.",
+                        model.label()
                     );
                 }
             }
@@ -121,8 +196,9 @@ fn open_loader(timeout: Duration, on_progress: &dyn Fn(f32, &str)) -> Result<Sdp
         }
         if Instant::now() >= deadline {
             bail!(
-                "ToneX One not detected in SDP Loader mode (VID 1FC9:0135).\n\
-                 Unplug USB-C, press and hold the stomp footswitch, plug USB-C back in, release the footswitch once the ALT light turns blue, then try again."
+                "{} not detected in SDP Loader mode (VID 1FC9:0135).\n{}",
+                model.label(),
+                model.sdp_enter_instructions()
             );
         }
         std::thread::sleep(Duration::from_millis(120));
@@ -137,29 +213,71 @@ pub fn boot_ram_firmware_with_timeout(
     timeout: Duration,
     on_progress: &dyn Fn(f32, &str),
 ) -> Result<u32> {
-    let mut dev = open_loader(timeout, on_progress)?;
+    boot_ram_firmware_with_cold(
+        PedalModel::ToneXOne,
+        fw_bin,
+        BUNDLED_COLD_BIN,
+        namb_bin,
+        timeout,
+        on_progress,
+    )
+}
 
-    on_progress(0.08, "Connected to NXP SDP loader — reading HAB status…");
+/// Boots the bundled RAM-only OpenRig firmware for `model` (`ToneXOne` or `TonexPedal`).
+pub fn boot_ram_firmware_for_model(
+    model: PedalModel,
+    timeout: Duration,
+    on_progress: &dyn Fn(f32, &str),
+) -> Result<u32> {
+    boot_ram_firmware_with_cold(
+        model,
+        model.fw_bin(),
+        model.cold_bin(),
+        BUNDLED_NAMB_BIN,
+        timeout,
+        on_progress,
+    )
+}
+
+fn boot_ram_firmware_with_cold(
+    model: PedalModel,
+    fw_bin: &[u8],
+    cold_bin: &[u8],
+    namb_bin: &[u8],
+    timeout: Duration,
+    on_progress: &dyn Fn(f32, &str),
+) -> Result<u32> {
+    let mut dev = open_loader(model, timeout, on_progress)?;
+
+    on_progress(
+        0.08,
+        &format!("Connected to {} NXP SDP loader — reading HAB status…", model.label()),
+    );
     let hab = dev.read_status()?;
 
     let img = build_ivt(fw_bin);
     if img.len() > OCRAM_IMAGE_MAX {
         bail!(
-            "Refusing RAM boot: firmware image is {} bytes and the OCRAM slot is {OCRAM_IMAGE_MAX}.",
+            "Refusing RAM boot: {} firmware image is {} bytes and the OCRAM slot is {OCRAM_IMAGE_MAX}.",
+            model.label(),
             img.len()
         );
     }
-    if !BUNDLED_COLD_BIN.is_empty() {
+    if !cold_bin.is_empty() {
         // The RAM-boot staging area 0x2026_0000..0x2027_D000 (the firmware's COLD_STAGING_MAX).
-        if BUNDLED_COLD_BIN.len() > 0x1_D000 {
-            bail!("Cold blob ({} B) exceeds the 116 KB RAM-boot staging area.", BUNDLED_COLD_BIN.len());
+        if cold_bin.len() > 0x1_D000 {
+            bail!(
+                "{} cold blob ({} B) exceeds the 116 KB RAM-boot staging area.",
+                model.label(),
+                cold_bin.len()
+            );
         }
-        if fw_bin.windows(BUNDLED_COLD_BIN.len()).any(|w| w == BUNDLED_COLD_BIN) {
+        if fw_bin.windows(cold_bin.len()).any(|w| w == cold_bin) {
             bail!("Refusing RAM boot: the cold-code bytes are still inside the OCRAM image.");
         }
         // Park in OCRAM staging (0x2026_0000). The firmware copies it into SDRAM after SEMC init.
         on_progress(0.10, "Parking SDRAM cold code in RAM staging…");
-        dev.write_file(0x2026_0000, BUNDLED_COLD_BIN, |_| {})?;
+        dev.write_file(0x2026_0000, cold_bin, |_| {})?;
     }
     let total_bytes = (namb_bin.len() + img.len()).max(1) as f32;
 
@@ -171,20 +289,32 @@ pub fn boot_ram_firmware_with_timeout(
 
     on_progress(
         0.22,
-        &format!("Uploading Open Firmware {BUNDLED_FW_VERSION} ({} KB) to RAM…", img.len() / 1024),
+        &format!(
+            "Uploading {} Open Firmware {BUNDLED_FW_VERSION} ({} KB) to RAM…",
+            model.label(),
+            img.len() / 1024
+        ),
     );
     dev.write_file(FW_BASE_ADDR, &img, |sent| {
         let frac = 0.22 + 0.72 * ((namb_bin.len() + sent) as f32 / total_bytes);
         on_progress(
             frac.min(0.95),
-            &format!("Uploading Open Firmware {BUNDLED_FW_VERSION} to RAM ({}/{} KB)…", sent / 1024, img.len() / 1024),
+            &format!(
+                "Uploading {} Open Firmware {BUNDLED_FW_VERSION} to RAM ({}/{} KB)…",
+                model.label(),
+                sent / 1024,
+                img.len() / 1024
+            ),
         );
     })?;
 
-    if !BUNDLED_COLD_BIN.is_empty() {
+    if !cold_bin.is_empty() {
         dev.write_file(0x2027_C020, &0x444C_4F43u32.to_le_bytes(), |_| {})?;
     }
-    on_progress(0.97, "Jumping to Open Firmware in RAM (zero flash writes)…");
+    on_progress(
+        0.97,
+        &format!("Jumping to {} Open Firmware in RAM (zero flash writes)…", model.label()),
+    );
     dev.jump_and_run(FW_BASE_ADDR)?;
     drop(dev);
     std::thread::sleep(Duration::from_millis(600));
@@ -201,5 +331,20 @@ mod bundled_version_tests {
     fn bundled_version_string_matches_tuple() {
         let (maj, min, pat) = BUNDLED_FW_VER;
         assert_eq!(BUNDLED_FW_VERSION, format!("v{maj}.{min}.{pat}"));
+    }
+
+    #[test]
+    fn bundled_ik129_images_fit_ocram_staging() {
+        let img = build_ivt(BUNDLED_IK129_FW_BIN);
+        assert!(img.len() <= OCRAM_IMAGE_MAX, "ik129 OCRAM image too large: {}", img.len());
+        assert!(!BUNDLED_IK129_COLD_BIN.is_empty());
+        assert!(
+            BUNDLED_IK129_COLD_BIN.len() <= 0x1_C020,
+            "ik129 cold blob ({}) must stay below COLD_PRELOAD_FLAG at 0x2027_C020",
+            BUNDLED_IK129_COLD_BIN.len()
+        );
+        assert!(PedalModel::TonexPedal.is_ram_only());
+        assert!(!PedalModel::ToneXOne.is_ram_only());
+        assert_eq!(PedalModel::TonexPedal.sdram_mb(), 32);
     }
 }

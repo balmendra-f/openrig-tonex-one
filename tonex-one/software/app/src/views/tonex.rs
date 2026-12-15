@@ -1733,17 +1733,48 @@ pub fn show_workspace(
                 }
 
                 ui.separator();
-                let mode_summary = match tonex.stomp_mode {
-                    0 => format!("Footswitch: A/B ({:02}↔{:02})", tonex.ab_slot_a + 1, tonex.ab_slot_b + 1),
-                    1 => "Footswitch: Stomp Bypass".into(),
-                    2 => format!("Footswitch: Cycle ({})", tonex.ext_count),
-                    3 => "Footswitch: Looper".into(),
-                    _ => "Footswitch: Pedalboard".into(),
+                let is_tonex_pedal = tonex.pedal_model == crate::sdp::PedalModel::TonexPedal;
+                if is_tonex_pedal {
+                    let p_arrow = if tonex.show_pedal_panel { "▴" } else { "▾" };
+                    let p_col = if tonex.show_pedal_panel {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        Color32::from_rgb(75, 215, 235)
+                    };
+                    if ui
+                        .selectable_label(
+                            tonex.show_pedal_panel,
+                            RichText::new(format!("TONEX Pedal {p_arrow}")).strong().color(p_col),
+                        )
+                        .on_hover_text("Show or hide the interactive full-size TONEX Pedal front panel (display, knobs, encoders, A/B/C footswitches)")
+                        .clicked()
+                    {
+                        tonex.show_pedal_panel = !tonex.show_pedal_panel;
+                    }
+                }
+                let mode_summary = if is_tonex_pedal {
+                    if tonex.stomp_mode == 3 {
+                        "Footswitches: Looper (A/B/C)".into()
+                    } else {
+                        format!("Footswitches: Bank {:02} (A/B/C)", tonex.active_slot / 3 + 1)
+                    }
+                } else {
+                    match tonex.stomp_mode {
+                        0 => format!("Footswitch: A/B ({:02}↔{:02})", tonex.ab_slot_a + 1, tonex.ab_slot_b + 1),
+                        1 => "Footswitch: Stomp Bypass".into(),
+                        2 => format!("Footswitch: Cycle ({})", tonex.ext_count),
+                        3 => "Footswitch: Looper".into(),
+                        _ => "Footswitch: Pedalboard".into(),
+                    }
                 };
                 let arrow = if tonex.show_hardware_drawer { "▴" } else { "▾" };
                 let hw_btn = ui
                     .selectable_label(tonex.show_hardware_drawer, format!("{mode_summary} {arrow}"))
-                    .on_hover_text("Configure physical Footswitch mode, Extended Cycle banks, and Tuner stomp options");
+                    .on_hover_text(if is_tonex_pedal {
+                        "Configure TONEX Pedal footswitch mode (6-Bank A/B/C vs Looper) and Tuner hold options"
+                    } else {
+                        "Configure physical Footswitch mode, Extended Cycle banks, and Tuner stomp options"
+                    });
                 if hw_btn.clicked() {
                     tonex.show_hardware_drawer = !tonex.show_hardware_drawer;
                     if tonex.show_hardware_drawer {
@@ -1781,6 +1812,58 @@ pub fn show_workspace(
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);
+                if tonex.pedal_model == crate::sdp::PedalModel::TonexPedal {
+                    ui.label(
+                        RichText::new(
+                            "TONEX Pedal (ik129): Footswitches A / B / C select slots in the current bank (A+B = Bank −, B+C = Bank +, tap active = Bypass). Hold MODEL to toggle 6-Bank Preset ↔ 3-Track Looper.",
+                        )
+                        .size(11.0)
+                        .color(theme::MUTED),
+                    );
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        openrig_core::widgets::choice_label(ui, "Mode:");
+                        let mut mode = if tonex.stomp_mode == 3 { 3u8 } else { 0u8 };
+                        let m_prev = mode;
+                        openrig_core::widgets::choice(ui, &mut mode, 0, "6-Bank Preset (A/B/C)")
+                            .on_hover_text("6 banks of 3 slots (Slots 01–16) with A+B / B+C bank switching");
+                        openrig_core::widgets::choice(ui, &mut mode, 3, "3-Track Looper (A/B/C)")
+                            .on_hover_text("Footswitches A / B / C control Loops 1 / 2 / 3 (hold 1 s to clear, B+C to Stop All)");
+                        if mode != m_prev {
+                            out.push(Intent::Tonex(TonexIntent::SetCc {
+                                cc: CC_STOMP_MODE,
+                                value: if mode == 3 { 100 } else { 0 },
+                            }));
+                        }
+
+                        ui.separator();
+                        openrig_core::widgets::choice_label(ui, "Hold Footswitch B (1.2s):");
+                        let mut hold_act = tonex.stomp_hold_action & 1;
+                        let ha_prev = hold_act;
+                        openrig_core::widgets::choice(ui, &mut hold_act, 0, "Tuner")
+                            .on_hover_text("Hold Footswitch B 1.2s -> Chromatic Tuner (Footswitch A = Bypass, Footswitch C = Tuner)");
+                        openrig_core::widgets::choice(ui, &mut hold_act, 1, "Bypass")
+                            .on_hover_text("Hold Footswitch B 1.2s -> Toggle Bypass (Footswitch C still opens Tuner)");
+                        if hold_act != ha_prev {
+                            out.push(Intent::Tonex(TonexIntent::SetCc {
+                                cc: CC_STOMP_HOLD_ACT,
+                                value: if hold_act == 1 { 127 } else { 0 },
+                            }));
+                        }
+
+                        let mut mute_tuner = tonex.tuner_mute;
+                        if ui
+                            .checkbox(&mut mute_tuner, RichText::new("Mute in Tuner").size(11.5).color(theme::MUTED))
+                            .on_hover_text("Mute output while tuning (CC 32)")
+                            .changed()
+                        {
+                            out.push(Intent::Tonex(TonexIntent::SetCc {
+                                cc: CC_TUNER_MUTE,
+                                value: if mute_tuner { 127 } else { 0 },
+                            }));
+                        }
+                    });
+                } else {
                 for line in [
                     "On the pedal: hold ALT and tap the stomp switch to change the footswitch mode. The white light shows the mode, like the dots below.",
                     "With a controller plugged into the pedal, holding ALT also binds the controller button you press to the current preset.",
@@ -1908,6 +1991,7 @@ pub fn show_workspace(
                     ui.add_space(6.0);
                     show_pb_focus_picker(ui, tonex, out);
                 }
+                }
             }
 
             if pedal_rows && tonex.show_knob_drawer {
@@ -1930,13 +2014,19 @@ pub fn show_workspace(
         });
     }
 
+    if tonex.pedal_model == crate::sdp::PedalModel::TonexPedal && tonex.show_pedal_panel && !edit_only {
+        ui.add_space(6.0);
+        super::tonex_pedal_faceplate::show(ui, tonex, out);
+    }
+
     if tonex.cpu_pct >= 90 && !edit_only {
         ui.add_space(6.0);
         rig::toolbar::high_load_banner(
             ui,
             &format!(
-                "⚠ High DSP CPU ({}%): approaching ToneX One's 1.0 ms real-time budget — audio may crackle/drop out above ~95%. Bypass an effect or disable NAM 2 for more headroom.",
-                tonex.cpu_pct
+                "⚠ High DSP CPU ({}%): approaching {}'s 1.0 ms real-time budget — audio may crackle/drop out above ~95%. Bypass an effect or disable NAM 2 for more headroom.",
+                tonex.cpu_pct,
+                tonex.pedal_model.label()
             ),
         );
     }

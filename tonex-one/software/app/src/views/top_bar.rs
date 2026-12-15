@@ -2,7 +2,7 @@
 
 use super::midi_menu::{self, Midi};
 use crate::intent::Intent;
-use crate::sdp::BUNDLED_FW_VERSION;
+use crate::sdp::{PedalModel, BUNDLED_FW_VERSION};
 use crate::theme;
 use crate::tonex::{TonexIntent, TonexManager};
 use eframe::egui::{self, Align, Color32, Layout, RichText};
@@ -107,6 +107,38 @@ Over ~95% the pedal can crackle: bypass a block or use one amp.");
                             ui.label(RichText::new("(Offline)").size(12.0).color(theme::MUTED));
                         }
                     });
+
+                    // Compact hardware selector: ToneX One vs full-size TONEX Pedal (ik129).
+                    ui.separator();
+                    let is_pedal = tonex.pedal_model == PedalModel::TonexPedal;
+                    let cyan = Color32::from_rgb(75, 215, 235);
+                    if ui
+                        .selectable_label(
+                            !is_pedal,
+                            RichText::new("One").size(11.5).color(if !is_pedal { cyan } else { theme::MUTED }),
+                        )
+                        .on_hover_text("ToneX One (1 footswitch, 4 knobs, 16 MB SDRAM, RAM + Flash install)")
+                        .clicked()
+                        && is_pedal
+                    {
+                        out.push(Intent::SetPedalModel(PedalModel::ToneXOne));
+                    }
+                    if ui
+                        .selectable_label(
+                            is_pedal,
+                            RichText::new("TONEX Pedal")
+                                .size(11.5)
+                                .strong()
+                                .color(if is_pedal { cyan } else { theme::MUTED }),
+                        )
+                        .on_hover_text(
+                            "Full-size TONEX Pedal (ik129: 3 footswitches A/B/C, 5 knobs, 3 encoders, 14-segment display, 32 MB SDRAM, 5-pin DIN MIDI IN · RAM-only)",
+                        )
+                        .clicked()
+                        && !is_pedal
+                    {
+                        out.push(Intent::SetPedalModel(PedalModel::TonexPedal));
+                    }
 
                     // On narrow touch tablets / unfolded foldables (< 1080 pt), keep MIDI/Keys/BT
                     // inside the ⋯ More sheet (leaving only a compact BT button when space allows)
@@ -213,7 +245,7 @@ Over ~95% the pedal can crackle: bypass a block or use one amp.");
                         if !tight_touch
                             && ui
                                 .button("Reconnect")
-                                .on_hover_text("Reconnect ToneX One USB MIDI")
+                                .on_hover_text(format!("Reconnect {} USB MIDI", tonex.pedal_model.label()))
                                 .clicked()
                         {
                             out.push(Intent::Tonex(TonexIntent::Reconnect));

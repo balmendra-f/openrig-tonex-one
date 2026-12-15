@@ -327,6 +327,15 @@ pub fn drawer(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
         KnobMode::Custom => "Click any knob below or right-click any parameter name / slider to assign Main, Bass, Mid, or Treble on either layer.",
     };
     ui.label(RichText::new(hint).size(11.0).color(theme::MUTED));
+    if tonex.pedal_model == crate::sdp::PedalModel::TonexPedal {
+        ui.label(
+            RichText::new(
+                "TONEX Pedal 5-knob note: physical GAIN is dedicated (Main = Amp Gain, ALT = Input Trim); BASS, MID, TREBLE, and VOLUME follow the map below (Factory ALT Volume = Delay mix).",
+            )
+            .size(11.0)
+            .color(egui::Color32::from_rgb(75, 215, 235)),
+        );
+    }
     if !p.main_knob {
         ui.label(RichText::new(main_knob_hint(&p.fw_label)).size(11.0).color(theme::WARN));
     }

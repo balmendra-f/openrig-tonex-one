@@ -54,6 +54,8 @@ pub enum Intent {
     KeyClear,
     /// Enter (`true`) or leave Stage view, the full-screen live screen.
     StageView(bool),
+    /// Select active pedal hardware model (`ToneX One` vs full-size `TONEX Pedal`).
+    SetPedalModel(tonex_sdp::PedalModel),
     Tonex(crate::tonex::TonexIntent),
     /// What a mapped key does: the same as a MIDI button mapped to that function.
     ControlAction(pod_midi::router::TonexAction),
