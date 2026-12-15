@@ -55,6 +55,14 @@ pub fn show(
             if ui.selectable_label(is_pedal, "TONEX Pedal").clicked() && !is_pedal {
                 out.push(Intent::SetPedalModel(crate::sdp::PedalModel::TonexPedal));
             }
+            ui.separator();
+            let is_hx = theme::is_helix();
+            if ui.selectable_label(is_hx, "HX").clicked() && !is_hx {
+                theme::set_style(ctx, theme::UiStyle::Helix);
+            }
+            if ui.selectable_label(!is_hx, "Classic").clicked() && is_hx {
+                theme::set_style(ctx, theme::UiStyle::Classic);
+            }
         });
 
         // One row for every controller: it opens the Controllers panel (MIDI, Bluetooth, keys).

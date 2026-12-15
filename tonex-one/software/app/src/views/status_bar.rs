@@ -43,7 +43,7 @@ pub fn show(
     egui::TopBottomPanel::bottom("status")
         .frame(
             egui::Frame::default()
-                .fill(theme::PANEL)
+                .fill(theme::panel_fill())
                 .inner_margin(egui::Margin::symmetric(16, 6)),
         )
         .show(ctx, |ui| {

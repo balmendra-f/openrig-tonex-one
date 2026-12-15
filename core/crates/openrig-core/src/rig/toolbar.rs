@@ -6,12 +6,20 @@ use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, RichText, Sense, Str
 
 /// The toolbar frame. Put pills in `add_contents`; use [`right_side`] for status at the far right.
 pub fn toolbar<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::default()
-        .fill(theme::PANEL)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, add_contents)
-        .inner
+    let helix = theme::is_helix();
+    let frame = if helix {
+        egui::Frame::default()
+            .fill(theme::HX_PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::HX_LINE))
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(egui::Margin::symmetric(12, 7))
+    } else {
+        egui::Frame::default()
+            .fill(theme::PANEL)
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::symmetric(12, 8))
+    };
+    frame.show(ui, add_contents).inner
 }
 
 /// How tall a toolbar button is (its text plus padding).

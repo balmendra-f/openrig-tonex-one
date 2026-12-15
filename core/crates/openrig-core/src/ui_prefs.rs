@@ -29,6 +29,8 @@ pub struct UiPrefs {
     pub flow_active_only: BTreeMap<String, bool>,
     /// What the EQ panel shows live behind its curve and faders.
     pub eq_spectrum: crate::views::eq_spectrum::SpectrumShow,
+    /// Visual theme style (`Helix` / HX Edit vs `Classic` OpenRig).
+    pub ui_style: crate::theme::UiStyle,
 }
 
 impl Default for UiPrefs {
@@ -39,6 +41,7 @@ impl Default for UiPrefs {
             folded_panels: BTreeMap::new(),
             flow_active_only: BTreeMap::new(),
             eq_spectrum: Default::default(),
+            ui_style: crate::theme::UiStyle::Helix,
         }
     }
 }
@@ -82,6 +85,7 @@ pub fn update<R>(ctx: &egui::Context, f: impl FnOnce(&mut UiPrefs) -> R) -> R {
 
 pub(crate) fn install(ctx: &egui::Context, prefs: UiPrefs) {
     ctx.set_zoom_factor(prefs.zoom);
+    crate::theme::apply_visuals(ctx, prefs.ui_style);
     ctx.data_mut(|d| d.insert_temp(id(), prefs));
 }
 

@@ -62,6 +62,34 @@ const PALETTE_COLORS: [Color32; 8] = [
 struct DraggedTonexSlot(u8);
 
 pub(super) fn block_meta(blk: usize) -> (&'static str, &'static str, Color32) {
+    if theme::is_helix() {
+        // Authentic Line 6 Helix / HX Edit category color coding:
+        // Red = Amp, Rust = Cab, Orange = Drive/Boost, Yellow = Dynamics/EQ,
+        // Royal Blue = Mod, Emerald Green = Delay, Burnt Orange = Reverb,
+        // Magenta/Violet = Pitch/Filter.
+        return match blk {
+            FX_GATE     => ("DYNAMICS",    "Noise Gate",       Color32::from_rgb(230, 195, 50)),
+            FX_COMP     => ("DYNAMICS",    "Compressor",       Color32::from_rgb(230, 195, 50)),
+            FX_PITCH    => ("PITCH",       "Pitch / Octave",   Color32::from_rgb(185, 82, 245)),
+            FX_FILTER   => ("FILTER",      "Filter / Wah",     Color32::from_rgb(225, 76, 198)),
+            FX_DRIVE    => ("DRIVE",       "Drive / Fuzz",     Color32::from_rgb(242, 128, 38)),
+            FX_NAM1     => ("AMP / NAM 1", "Amp / NAM 1",      Color32::from_rgb(226, 52, 46)),
+            FX_NAM2     => ("AMP / NAM 2", "Amp / NAM 2",      Color32::from_rgb(238, 78, 56)),
+            FX_CAB1     => ("CAB / MIC 1", "Cabinet & Mics 1", Color32::from_rgb(204, 78, 44)),
+            FX_CAB2     => ("CAB / MIC 2", "Cabinet & Mics 2", Color32::from_rgb(218, 96, 52)),
+            FX_EQ       => ("EQ",          "Equalizer (EQ)",   Color32::from_rgb(216, 200, 68)),
+            FX_MOD      => ("MOD 1",       "Modulation 1",     Color32::from_rgb(56, 134, 248)),
+            FX_MOD2     => ("MOD 2",       "Modulation 2",     Color32::from_rgb(76, 166, 255)),
+            FX_DELAY    => ("DELAY",       "Stereo Delay",     Color32::from_rgb(56, 202, 102)),
+            FX_REVERB   => ("REVERB",      "Stereo Reverb",    Color32::from_rgb(232, 114, 44)),
+            FX_ACOUSTIC => ("ACOUSTIC",    "Acoustic Sim",     Color32::from_rgb(206, 166, 98)),
+            FX_FREEZE   => ("FREEZE",      "Audio Freeze",     Color32::from_rgb(64, 204, 236)),
+            FX_DRIVE2   => ("BOOST",       "Boost / Fuzz",     Color32::from_rgb(248, 152, 48)),
+            FX_FEEDBACK => ("FEEDBACK",    "Feedbacker",       Color32::from_rgb(242, 72, 92)),
+            FX_DYNEQ    => ("DYN EQ",      "Dynamic EQ",       Color32::from_rgb(84, 202, 184)),
+            _           => ("FX",          "Block",            theme::MUTED),
+        };
+    }
     match blk {
         FX_GATE   => ("DYNAMICS", "Noise Gate",     Color32::from_rgb(220, 175, 70)),
         FX_COMP   => ("DYNAMICS", "Compressor",     Color32::from_rgb(220, 175, 70)),
@@ -371,7 +399,7 @@ pub fn show_library(
         .default_width(default_w)
         .width_range(min_w..=520.0)
         .resizable(true)
-        .frame(egui::Frame::default().fill(theme::PANEL).inner_margin(12.0));
+        .frame(egui::Frame::default().fill(theme::panel_fill()).inner_margin(12.0));
     panel.show(ctx, |ui| library_body(ui, shell, layout, tonex, midi, out));
 }
 
@@ -673,7 +701,8 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
             }
 
             ui.add_space(10.0);
-            section(ui, "16 Hardware Preset Slots");
+            let helix = theme::is_helix();
+            section(ui, if helix { "PRESETS · BANKS 01–06" } else { "16 Hardware Preset Slots" });
             // Leave 14px on the right for the vertical scrollbar so rows sit cleanly beside it.
             let row_w = (panel_w - 14.0).max(120.0);
             let render_slots = |ui: &mut egui::Ui, tonex: &mut TonexManager, out: &mut Vec<Intent>, max_h: Option<f32>| {
@@ -692,6 +721,14 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                     let mut start_notes: Option<u8> = None;
                     for s in 0..NUM_SLOTS {
                         let s_u8 = s as u8;
+                        if helix && s > 0 && s % 3 == 0 {
+                            let (sep_r, _) = ui.allocate_exact_size(vec2(row_w, 4.0), Sense::hover());
+                            ui.painter().hline(
+                                sep_r.left() + 4.0..=sep_r.right() - 4.0,
+                                sep_r.center().y,
+                                Stroke::new(1.0_f32, Color32::from_rgb(0x25, 0x29, 0x33)),
+                            );
+                        }
                         let is_active = setlist_on_pedal && active == s_u8;
                         let is_selected = selected == s_u8;
                         let is_dirty = setlist_on_pedal && tonex.is_slot_dirty(s_u8);
@@ -706,7 +743,17 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         };
                         let (dot_color, cycle_step_info) = slot_pedal_led_color(tonex, s_u8);
 
-                        let fill = if is_dirty {
+                        let fill = if helix {
+                            if is_dirty {
+                                Color32::from_rgb(56, 26, 30)
+                            } else if is_active {
+                                Color32::from_rgb(30, 35, 44)
+                            } else if is_selected {
+                                Color32::from_rgb(26, 29, 36)
+                            } else {
+                                Color32::TRANSPARENT
+                            }
+                        } else if is_dirty {
                             Color32::from_rgb(62, 34, 36)
                         } else if is_active {
                             Color32::from_rgb(38, 56, 46)
@@ -717,7 +764,19 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         };
                         // Keep an active/selected 2 px outline even when a preset is modified
                         // (#51, credit @robbah99 PR #57).
-                        let stroke = if is_active && is_dirty {
+                        let stroke = if helix {
+                            if is_active && is_dirty {
+                                Stroke::new(1.5_f32, theme::HX_ACCENT)
+                            } else if is_dirty {
+                                Stroke::new(1.2_f32, theme::ERR)
+                            } else if is_active {
+                                Stroke::new(1.0_f32, Color32::from_rgb(0x52, 0x59, 0x68))
+                            } else if is_selected {
+                                Stroke::new(1.0_f32, Color32::from_rgb(0x3a, 0x40, 0x4e))
+                            } else {
+                                Stroke::NONE
+                            }
+                        } else if is_active && is_dirty {
                             Stroke::new(2.0_f32, theme::OK)
                         } else if is_selected && is_dirty {
                             Stroke::new(2.0_f32, Color32::from_rgb(110, 145, 220))
@@ -792,18 +851,19 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         }
 
                         let bg = if fill == Color32::TRANSPARENT && resp.hovered() {
-                            theme::CARD_HOVER
+                            theme::card_hover_fill()
                         } else {
                             fill
                         };
+                        let row_radius = CornerRadius::same(if helix { 3 } else { 6 });
                         let painter = ui.painter();
                         if bg != Color32::TRANSPARENT {
-                            painter.rect_filled(rect, CornerRadius::same(6), bg);
+                            painter.rect_filled(rect, row_radius, bg);
                         }
                         if dnd_hover {
-                            painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.8_f32, theme::TEXT), egui::StrokeKind::Inside);
+                            painter.rect_stroke(rect, row_radius, Stroke::new(1.8_f32, theme::TEXT), egui::StrokeKind::Inside);
                         } else if stroke != Stroke::NONE {
-                            painter.rect_stroke(rect, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
+                            painter.rect_stroke(rect, row_radius, stroke, egui::StrokeKind::Inside);
                         }
 
                         // Top line (y centered at rect.top() + 14.0, 24.0 on touch): LED dot + slot num + scrolling name (or inline rename) + optional 2xNAM tag
@@ -819,16 +879,48 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         } else {
                             dot_color
                         };
-                        painter.circle_filled(dot_center, 4.5, effective_dot);
-                        painter.text(
-                            pos2(rect.left() + 24.0, top_cy),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{:02}", s + 1),
-                            egui::FontId::monospace(11.0),
-                            if is_dirty { theme::ERR } else { theme::MUTED },
-                        );
+                        let slot_code = if helix {
+                            let bank = s / 3 + 1;
+                            let letter = (b'A' + (s % 3) as u8) as char;
+                            format!("{bank:02}{letter}")
+                        } else {
+                            format!("{:02}", s + 1)
+                        };
+                        if helix {
+                            let bar = egui::Rect::from_min_max(
+                                pos2(rect.left() + 2.0, rect.top() + 4.0),
+                                pos2(rect.left() + 5.5, rect.bottom() - 4.0),
+                            );
+                            painter.rect_filled(
+                                bar,
+                                CornerRadius::same(1),
+                                if is_active || loaded_hw { effective_dot } else { Color32::from_rgb(40, 44, 52) },
+                            );
+                            painter.text(
+                                pos2(rect.left() + 12.0, top_cy),
+                                egui::Align2::LEFT_CENTER,
+                                slot_code,
+                                egui::FontId::monospace(11.0),
+                                if is_dirty {
+                                    theme::ERR
+                                } else if is_active {
+                                    Color32::WHITE
+                                } else {
+                                    theme::MUTED
+                                },
+                            );
+                        } else {
+                            painter.circle_filled(dot_center, 4.5, effective_dot);
+                            painter.text(
+                                pos2(rect.left() + 24.0, top_cy),
+                                egui::Align2::LEFT_CENTER,
+                                slot_code,
+                                egui::FontId::monospace(11.0),
+                                if is_dirty { theme::ERR } else { theme::MUTED },
+                            );
+                        }
 
-                        let title_left = rect.left() + 44.0;
+                        let title_left = rect.left() + if helix { 42.0 } else { 44.0 };
                         if is_renaming {
                             let edit_rect = egui::Rect::from_min_max(
                                 pos2(title_left - 2.0, top_cy - 11.0),

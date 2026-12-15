@@ -1,9 +1,41 @@
-//! Shared OpenRig dark theme palette and egui visual styling.
+//! Shared OpenRig dark theme palette and egui visual styling, with toggleable
+//! Line 6 Helix / HX Edit (`UiStyle::Helix`) and original (`UiStyle::Classic`) themes.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Active visual theme for the OpenRig interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiStyle {
+    /// Line 6 Helix / HX Edit-inspired flat dark studio look with square icon signal blocks.
+    #[default]
+    Helix,
+    /// Original OpenRig rounded-card look.
+    Classic,
+}
+
+static HELIX_ACTIVE: AtomicBool = AtomicBool::new(true);
+
+/// Returns `true` when the Line 6 Helix / HX Edit visual style is active.
+pub fn is_helix() -> bool {
+    HELIX_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Returns the active [`UiStyle`].
+pub fn style() -> UiStyle {
+    if is_helix() { UiStyle::Helix } else { UiStyle::Classic }
+}
+
+/// Switches the active [`UiStyle`] live, updates `egui::Visuals`, and persists it in [`crate::ui_prefs`].
+pub fn set_style(ctx: &egui::Context, next: UiStyle) {
+    apply_visuals(ctx, next);
+    crate::ui_prefs::update(ctx, |p| p.ui_style = next);
+}
+
+// ── Classic OpenRig constants (kept intact for Classic mode & backward compatibility) ───────────
 pub const BG: Color32 = Color32::from_rgb(0x12, 0x14, 0x18);
 pub const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1d, 0x23);
 pub const CARD: Color32 = Color32::from_rgb(0x22, 0x26, 0x2e);
@@ -17,33 +49,97 @@ pub const ERR: Color32 = Color32::from_rgb(0xef, 0x5b, 0x5b);
 pub const CYAN: Color32 = Color32::from_rgb(75, 215, 235);
 pub const HEART: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x3e);
 
+// ── Line 6 Helix / HX Edit studio palette ───────────────────────────────────────────────────────
+pub const HX_BG: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0f);
+pub const HX_PANEL: Color32 = Color32::from_rgb(0x13, 0x15, 0x1a);
+pub const HX_CARD: Color32 = Color32::from_rgb(0x1a, 0x1d, 0x23);
+pub const HX_CARD_HOVER: Color32 = Color32::from_rgb(0x24, 0x28, 0x31);
+pub const HX_LINE: Color32 = Color32::from_rgb(0x2b, 0x2f, 0x39);
+pub const HX_ACCENT: Color32 = Color32::from_rgb(0xe0, 0x32, 0x2c);
+pub const HX_SIGNAL_WIRE: Color32 = Color32::from_rgb(0xa4, 0xae, 0xc0);
+
+/// Style-aware surface helpers (return HX Edit studio colors in Helix mode, Classic otherwise).
+pub fn bg_fill() -> Color32 { if is_helix() { HX_BG } else { BG } }
+pub fn panel_fill() -> Color32 { if is_helix() { HX_PANEL } else { PANEL } }
+pub fn card_fill() -> Color32 { if is_helix() { HX_CARD } else { CARD } }
+pub fn card_hover_fill() -> Color32 { if is_helix() { HX_CARD_HOVER } else { CARD_HOVER } }
+pub fn line_color() -> Color32 { if is_helix() { HX_LINE } else { LINE } }
+
+/// Applies the current theme (`Visuals`) and installs fallback fonts.
 pub fn apply(ctx: &egui::Context) {
+    apply_visuals(ctx, style());
+    install_fallback_fonts(ctx);
+}
+
+/// Applies only the `egui::Visuals` & spacing for `style` (safe to call live on toggle).
+pub fn apply_visuals(ctx: &egui::Context, style: UiStyle) {
+    HELIX_ACTIVE.store(style == UiStyle::Helix, Ordering::Relaxed);
     let mut v = Visuals::dark();
-    v.panel_fill = PANEL;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = BG;
-    v.faint_bg_color = CARD;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = Color32::from_rgb(0x3a, 0x6f, 0xd8);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
-    for w in [
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-    ] {
-        w.corner_radius = CornerRadius::same(6);
+    match style {
+        UiStyle::Helix => {
+            v.panel_fill = HX_PANEL;
+            v.window_fill = HX_PANEL;
+            v.extreme_bg_color = HX_BG;
+            v.faint_bg_color = HX_CARD;
+            v.override_text_color = Some(TEXT);
+            v.selection.bg_fill = Color32::from_rgb(0x3a, 0x22, 0x24);
+            v.selection.stroke = Stroke::new(1.2_f32, HX_ACCENT);
+            v.widgets.noninteractive.bg_fill = HX_CARD;
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, HX_LINE);
+            v.widgets.inactive.bg_fill = Color32::from_rgb(0x1f, 0x22, 0x2a);
+            v.widgets.inactive.weak_bg_fill = HX_CARD;
+            v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, HX_LINE);
+            v.widgets.hovered.bg_fill = Color32::from_rgb(0x2a, 0x2f, 0x39);
+            v.widgets.hovered.weak_bg_fill = HX_CARD_HOVER;
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x6e, 0x76, 0x86));
+            v.widgets.active.bg_fill = Color32::from_rgb(0x34, 0x3a, 0x46);
+            v.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
+            v.widgets.open.bg_fill = HX_CARD_HOVER;
+            v.widgets.open.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x78, 0x82, 0x94));
+            for w in [
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+                &mut v.widgets.open,
+            ] {
+                w.corner_radius = CornerRadius::same(3);
+            }
+            v.widgets.noninteractive.corner_radius = CornerRadius::same(3);
+            v.window_corner_radius = CornerRadius::same(6);
+            v.window_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x36, 0x3b, 0x46));
+            v.slider_trailing_fill = true;
+        }
+        UiStyle::Classic => {
+            v.panel_fill = PANEL;
+            v.window_fill = PANEL;
+            v.extreme_bg_color = BG;
+            v.faint_bg_color = CARD;
+            v.override_text_color = Some(TEXT);
+            v.selection.bg_fill = Color32::from_rgb(0x3a, 0x6f, 0xd8);
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+            for w in [
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+                &mut v.widgets.open,
+            ] {
+                w.corner_radius = CornerRadius::same(6);
+            }
+            v.widgets.inactive.weak_bg_fill = CARD;
+            v.widgets.hovered.weak_bg_fill = CARD_HOVER;
+            v.window_corner_radius = CornerRadius::same(10);
+        }
     }
-    v.widgets.inactive.weak_bg_fill = CARD;
-    v.widgets.hovered.weak_bg_fill = CARD_HOVER;
-    v.window_corner_radius = CornerRadius::same(10);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(10.0, 5.0);
+        s.spacing.button_padding = if style == UiStyle::Helix {
+            egui::vec2(9.0, 4.0)
+        } else {
+            egui::vec2(10.0, 5.0)
+        };
     });
-    install_fallback_fonts(ctx);
 }
 
 /// Finger-sized controls and larger text for touch screens ([`crate::layout`] applies it once,

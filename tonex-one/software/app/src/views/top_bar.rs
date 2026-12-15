@@ -56,7 +56,7 @@ fn desktop_bar(
     egui::TopBottomPanel::top("top")
         .frame(
             egui::Frame::default()
-                .fill(theme::PANEL)
+                .fill(theme::panel_fill())
                 .inner_margin(egui::Margin::symmetric(16, margin_y)),
         )
         .show(ctx, |ui| {
@@ -138,6 +138,37 @@ Over ~95% the pedal can crackle: bypass a block or use one amp.");
                         && !is_pedal
                     {
                         out.push(Intent::SetPedalModel(PedalModel::TonexPedal));
+                    }
+
+                    // Toggleable Line 6 Helix / HX Edit vs OpenRig Classic UI theme.
+                    ui.separator();
+                    let is_hx = theme::is_helix();
+                    if ui
+                        .selectable_label(
+                            is_hx,
+                            RichText::new("HX")
+                                .size(11.5)
+                                .strong()
+                                .color(if is_hx { theme::HX_ACCENT } else { theme::MUTED }),
+                        )
+                        .on_hover_text("Line 6 Helix / HX Edit dark studio style (square icon blocks, 01A–06A bank list)")
+                        .clicked()
+                        && !is_hx
+                    {
+                        theme::set_style(ctx, theme::UiStyle::Helix);
+                    }
+                    if ui
+                        .selectable_label(
+                            !is_hx,
+                            RichText::new("Classic")
+                                .size(11.5)
+                                .color(if !is_hx { cyan } else { theme::MUTED }),
+                        )
+                        .on_hover_text("Original OpenRig Classic rounded-card UI")
+                        .clicked()
+                        && is_hx
+                    {
+                        theme::set_style(ctx, theme::UiStyle::Classic);
                     }
 
                     // One Controllers button (MIDI, Bluetooth, keys); on narrow touch tablets and
@@ -333,7 +364,7 @@ fn app_bar(
 ) {
     let h = layout.target().max(32.0);
     egui::TopBottomPanel::top("top")
-        .frame(egui::Frame::default().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 4)))
+        .frame(egui::Frame::default().fill(theme::panel_fill()).inner_margin(egui::Margin::symmetric(8, 4)))
         .show(ctx, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;

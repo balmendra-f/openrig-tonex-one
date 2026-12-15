@@ -111,7 +111,7 @@ pub fn show_editor(
     chrome: &mut Chrome,
     out: &mut Vec<Intent>,
 ) {
-    let central = |margin: f32| egui::CentralPanel::default().frame(egui::Frame::default().fill(theme::BG).inner_margin(margin));
+    let central = |margin: f32| egui::CentralPanel::default().frame(egui::Frame::default().fill(theme::bg_fill()).inner_margin(margin));
     match layout.class {
         openrig_core::layout::SizeClass::Expanded => {
             tonex_view::show_library(ctx, shell, layout, tonex, midi, out);

@@ -528,8 +528,13 @@ fn serial(ui: &mut egui::Ui, view: &FlowView, host: &mut dyn FlowHost, d: FlowDe
     let cols = (((avail_w - BUS_PAD * 2.0) + ARROW_W) / (card_w + ARROW_W)).floor().clamp(2.0, total_tiles as f32) as usize;
     let num_rows = total_tiles.div_ceil(cols);
     let total_h = num_rows as f32 * card_h + (num_rows.saturating_sub(1)) as f32 * row_gap;
+    let helix = theme::is_helix();
     let (flow_rect, _) = ui.allocate_exact_size(vec2(avail_w, total_h), Sense::hover());
-    let stroke = Stroke::new(1.4_f32, ARROW_COL);
+    let stroke = if helix {
+        Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE)
+    } else {
+        Stroke::new(1.4_f32, ARROW_COL)
+    };
 
     let tile_rect_for = |idx: usize| -> egui::Rect {
         let r = idx / cols;
@@ -542,23 +547,45 @@ fn serial(ui: &mut egui::Ui, view: &FlowView, host: &mut dyn FlowHost, d: FlowDe
     // Arrows and wrap-back buses first, so the tiles sit on top of them.
     {
         let p = ui.painter();
+        if helix {
+            // Line 6 HX Edit dark studio signal-path rail canvas behind the chain.
+            p.rect_filled(
+                flow_rect.expand2(vec2(0.0, 4.0)),
+                CornerRadius::same(6),
+                Color32::from_rgb(0x0d, 0x0f, 0x13),
+            );
+            p.rect_stroke(
+                flow_rect.expand2(vec2(0.0, 4.0)),
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, Color32::from_rgb(0x23, 0x27, 0x31)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let wire_y_of = |r: egui::Rect| if helix { r.top() + hx_wire_offset(d) } else { r.center().y };
         for idx in 0..(total_tiles - 1) {
             let cur = tile_rect_for(idx);
             let next = tile_rect_for(idx + 1);
             if idx / cols == (idx + 1) / cols {
-                let y = cur.center().y;
-                let (x0, x1) = (cur.right() + 2.0, next.left() - 2.0);
+                let y = wire_y_of(cur);
+                let (x0, x1) = if helix {
+                    (cur.center().x, next.center().x)
+                } else {
+                    (cur.right() + 2.0, next.left() - 2.0)
+                };
                 p.line_segment([pos2(x0, y), pos2(x1, y)], stroke);
-                arrow_head(p, pos2(x1, y), stroke);
+                if !helix {
+                    arrow_head(p, pos2(x1, y), stroke);
+                }
             } else {
-                let y_r = cur.center().y;
+                let y_r = wire_y_of(cur);
                 let y_bus = cur.bottom() + row_gap * 0.5;
                 let x_right = cur.right() + 9.5;
                 let x_left = flow_rect.left() + BUS_PAD - 9.5;
-                let y_next = next.center().y;
-                let x_next_in = next.left() - 2.0;
+                let y_next = wire_y_of(next);
+                let x_start = if helix { cur.center().x } else { cur.right() + 1.5 };
+                let x_next_in = if helix { next.center().x } else { next.left() - 2.0 };
                 let pts = [
-                    pos2(cur.right() + 1.5, y_r),
+                    pos2(x_start, y_r),
                     pos2(x_right, y_r),
                     pos2(x_right, y_bus),
                     pos2(x_left, y_bus),
@@ -568,7 +595,9 @@ fn serial(ui: &mut egui::Ui, view: &FlowView, host: &mut dyn FlowHost, d: FlowDe
                 for seg in pts.windows(2) {
                     p.line_segment([seg[0], seg[1]], stroke);
                 }
-                arrow_head(p, pos2(x_next_in, y_next), stroke);
+                if !helix {
+                    arrow_head(p, pos2(x_next_in, y_next), stroke);
+                }
             }
         }
     }
@@ -651,11 +680,15 @@ fn paint_connectors(ui: &egui::Ui, r: &[LaneRects; 4], split_col: Color32, merge
 #[allow(clippy::too_many_arguments)]
 fn lane_row(ui: &mut egui::Ui, view: &FlowView, lane: &LaneSpec, split: &NodeTile, merge: &NodeTile, host: &mut dyn FlowHost, d: FlowDensity, tdrag: TouchDragFrame) -> LaneRects {
     let card_h = d.card_h();
+    let helix = theme::is_helix();
     let mut out = LaneRects::default();
     let frame = egui::Frame::default()
-        .fill(lane.bg)
-        .stroke(Stroke::new(1.0_f32, lane.color.gamma_multiply(0.45)))
-        .corner_radius(CornerRadius::same(8))
+        .fill(if helix { Color32::from_rgb(0x0f, 0x11, 0x16) } else { lane.bg })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if helix { lane.color.gamma_multiply(0.35) } else { lane.color.gamma_multiply(0.45) },
+        ))
+        .corner_radius(CornerRadius::same(if helix { 5 } else { 8 }))
         .inner_margin(egui::Margin::symmetric(8, d.lane_pad()));
     let blocks: Vec<&BlockTile> = view.lane_blocks(lane.id).collect();
     let row_resp = frame.show(ui, |ui| {
@@ -736,6 +769,36 @@ fn lane_row(ui: &mut egui::Ui, view: &FlowView, lane: &LaneSpec, split: &NodeTil
 fn node_tile(ui: &mut egui::Ui, view: &FlowView, node: NodeId, tile: &NodeTile, width: f32, host: &mut dyn FlowHost, d: FlowDensity) -> egui::Rect {
     let sel = view.selected == Some(node);
     let changes = host.unsaved(ui.ctx(), node);
+    if theme::is_helix() {
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, d.card_h()), Sense::click());
+        let resp = resp.on_hover_text(super::unsaved::with_hover(&tile.hover, &changes));
+        if resp.clicked() {
+            host.event(RigEvent::Select(node));
+        }
+        host.decorate(node, &resp);
+        let p = ui.painter();
+        let cy = rect.top() + hx_wire_offset(d);
+        let r = if d == FlowDensity::Compact { 12.0 } else { 17.0 };
+        let c = pos2(rect.center().x, cy);
+        p.line_segment([pos2(rect.left(), cy), pos2(rect.right(), cy)], Stroke::new(2.0_f32, theme::HX_SIGNAL_WIRE));
+        if sel {
+            p.circle_stroke(c, r + 3.0, Stroke::new(2.0_f32, Color32::WHITE));
+        }
+        p.circle_filled(c, r, Color32::from_rgb(0x16, 0x19, 0x20));
+        p.circle_stroke(c, r, Stroke::new(1.8_f32, if sel { Color32::WHITE } else { tile.color }));
+        let sym = if node == NodeId::Split { "Y" } else { "M" };
+        p.text(c, egui::Align2::CENTER_CENTER, sym, egui::FontId::monospace(if d == FlowDensity::Compact { 10.5 } else { 13.0 }), tile.color);
+        let cap = if changes.is_empty() { tile.label.clone() } else { format!("{} *", tile.label) };
+        let cap_col = if !changes.is_empty() { super::unsaved::UNSAVED } else { theme::MUTED };
+        p.text(
+            pos2(rect.center().x, rect.bottom() - if d == FlowDensity::Compact { 6.0 } else { 9.0 }),
+            egui::Align2::CENTER_CENTER,
+            cap,
+            egui::FontId::proportional(if d == FlowDensity::Compact { 9.0 } else { 10.0 }),
+            cap_col,
+        );
+        return rect;
+    }
     let label = if changes.is_empty() {
         RichText::new(&tile.label).strong().size(11.0).color(tile.color)
     } else {
@@ -755,13 +818,64 @@ fn node_tile(ui: &mut egui::Ui, view: &FlowView, node: NodeId, tile: &NodeTile, 
 
 fn io_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, node: NodeId, t: &IoTile, host: &mut dyn FlowHost, d: FlowDensity) {
     let compact = d == FlowDensity::Compact;
-    let (head_y, title_y) = if compact { (5.0, 18.0) } else { (7.0, 23.0) };
     let selected = view.selected == Some(node);
     let resp = ui.interact(rect, ui.make_persistent_id((view.id_salt, "io", node == NodeId::Input)), Sense::click());
     if resp.clicked() {
         host.event(RigEvent::Select(node));
     }
+    let changes = host.unsaved(ui.ctx(), node);
     let p = ui.painter();
+    if theme::is_helix() {
+        let is_in = node == NodeId::Input;
+        let cy = rect.top() + hx_wire_offset(d);
+        let r = if compact { 13.0 } else { 19.0 };
+        let c = pos2(rect.center().x, cy);
+        // Subtle wire stub connecting the circular I/O node to the lane
+        if is_in {
+            p.line_segment([pos2(c.x + r, cy), pos2(rect.right(), cy)], Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE));
+        } else {
+            p.line_segment([pos2(rect.left(), cy), pos2(c.x - r, cy)], Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE));
+        }
+        let ring_col = if is_in { Color32::from_rgb(0x4c, 0xc8, 0xe8) } else { theme::HX_ACCENT };
+        if selected {
+            p.circle_stroke(c, r + 3.0, Stroke::new(2.2_f32, Color32::WHITE));
+        }
+        p.circle_filled(
+            c,
+            r,
+            if resp.hovered() { Color32::from_rgb(0x23, 0x27, 0x31) } else { Color32::from_rgb(0x16, 0x19, 0x20) },
+        );
+        p.circle_stroke(c, r, Stroke::new(if selected { 2.0_f32 } else { 1.6_f32 }, ring_col));
+        let lbl = if is_in { "IN" } else { "OUT" };
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::monospace(if compact { 9.5 } else { 11.5 }),
+            Color32::WHITE,
+        );
+        // Compact VU micro-bar & caption directly underneath the circular I/O node
+        let vu_w = (rect.width() - 20.0).clamp(40.0, 74.0);
+        let vu_y = if compact { rect.bottom() - 4.5 } else { c.y + r + 5.0 };
+        let vu = egui::Rect::from_center_size(pos2(rect.center().x, vu_y), vec2(vu_w, 3.5));
+        paint_inline_vu(p, vu, t.peak, t.active);
+        if !compact {
+            paint_centered_title(
+                ui,
+                p,
+                pos2(rect.center().x, rect.bottom() - 7.5),
+                &t.title,
+                10.0,
+                if selected { Color32::WHITE } else { theme::MUTED },
+                rect.width() - 8.0,
+                !changes.is_empty(),
+            );
+        }
+        let resp = resp.on_hover_text(super::unsaved::with_hover(&t.hover, &changes));
+        host.decorate(node, &resp);
+        return;
+    }
+    let (head_y, title_y) = if compact { (5.0, 18.0) } else { (7.0, 23.0) };
     p.rect_filled(rect, CornerRadius::same(8), if resp.hovered() { theme::CARD_HOVER } else { t.fill });
     p.rect_stroke(
         rect,
@@ -771,7 +885,6 @@ fn io_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, node: NodeId, t
     );
     p.text(pos2(rect.left() + 9.0, rect.top() + head_y), egui::Align2::LEFT_TOP, &t.tag, egui::FontId::proportional(9.5), t.color);
     p.text(pos2(rect.right() - 8.0, rect.top() + head_y), egui::Align2::RIGHT_TOP, &t.badge, egui::FontId::monospace(9.5), theme::MUTED);
-    let changes = host.unsaved(ui.ctx(), node);
     paint_title(ui, p, pos2(rect.left() + 9.0, rect.top() + title_y), &t.title, 12.5, theme::TEXT, rect.width() - 18.0, !changes.is_empty());
     let vu = if compact {
         egui::Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 8.0), pos2(rect.right() - 9.0, rect.bottom() - 4.0))
@@ -785,6 +898,7 @@ fn io_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, node: NodeId, t
 
 fn block_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, b: &BlockTile, host: &mut dyn FlowHost, d: FlowDensity, tdrag: TouchDragFrame) {
     let compact = d == FlowDensity::Compact;
+    let helix = theme::is_helix();
     let (head_y, title_y, power_y) = if compact { (5.0, 19.0, 12.0) } else { (8.0, 26.0, 15.0) };
     let node = NodeId::Block(b.id);
     let selected = view.selected == Some(node);
@@ -792,7 +906,12 @@ fn block_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, b: &BlockTil
     // naturally instead of claiming the drag. Reordering arms after holding ~320 ms.
     let sense = if b.draggable && !tdrag.touch { Sense::click_and_drag() } else { Sense::click() };
     let resp = ui.interact(rect, ui.make_persistent_id((view.id_salt, "blk", b.id)), sense);
-    let power_rect = egui::Rect::from_center_size(pos2(rect.right() - 14.0, rect.top() + power_y), vec2(18.0, 18.0));
+    let hx_sq = hx_block_square(rect, d);
+    let power_rect = if helix {
+        egui::Rect::from_center_size(pos2(hx_sq.right() - 6.0, hx_sq.top() + 6.0), vec2(15.0, 15.0))
+    } else {
+        egui::Rect::from_center_size(pos2(rect.right() - 14.0, rect.top() + power_y), vec2(18.0, 18.0))
+    };
 
     if tdrag.touch && b.draggable {
         let (pressed, pos, now) = ui.input(|i| {
@@ -898,49 +1017,169 @@ fn block_tile(ui: &mut egui::Ui, rect: egui::Rect, view: &FlowView, b: &BlockTil
 
     let painter = ui.painter();
     let dragged = resp.dragged() || touch_dragged;
-    let border = if hover_from.is_some() || touch_dragged {
-        theme::TEXT
-    } else if selected {
-        b.color
-    } else if b.enabled {
-        b.color.gamma_multiply(0.75)
-    } else {
-        Color32::from_rgb(65, 68, 76)
-    };
-    let fill = if dragged { theme::CARD.gamma_multiply(0.55) } else if resp.hovered() { theme::CARD_HOVER } else { theme::CARD };
-    painter.rect_filled(rect, CornerRadius::same(8), fill);
-    painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(if selected || hover_from.is_some() || touch_dragged { 2.0_f32 } else { 1.0_f32 }, border), egui::StrokeKind::Inside);
-    if let (Some(from), Some(here)) = (hover_from, pos_of(b.id)) {
-        let bar_x = if from < here { rect.right() + 2.0 } else { rect.left() - 2.0 };
-        painter.line_segment([pos2(bar_x, rect.top() + 4.0), pos2(bar_x, rect.bottom() - 4.0)], Stroke::new(3.0_f32, b.color));
-    }
-
-    painter.text(pos2(rect.left() + 10.0, rect.top() + head_y), egui::Align2::LEFT_TOP, &b.category, egui::FontId::proportional(9.5), if b.enabled { b.color } else { theme::MUTED });
     let changes = host.unsaved(ui.ctx(), node);
-    paint_title(ui, painter, pos2(rect.left() + 10.0, rect.top() + title_y), &b.name, 12.5, if b.enabled { theme::TEXT } else { theme::MUTED }, rect.width() - 18.0, !changes.is_empty());
 
-    let show_vu = b.enabled && b.peak.is_some();
-    if let Some(peak) = b.peak.filter(|_| b.enabled) {
-        let vu = if compact {
-            egui::Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 8.0), pos2(rect.right() - 9.0, rect.bottom() - 4.0))
+    if helix {
+        let cy = rect.top() + hx_wire_offset(d);
+        // Continuous horizontal signal wire across tile gutters so parallel lanes look seamless too.
+        painter.line_segment(
+            [pos2(rect.left(), cy), pos2(hx_sq.left(), cy)],
+            Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE),
+        );
+        painter.line_segment(
+            [pos2(hx_sq.right(), cy), pos2(rect.right(), cy)],
+            Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE),
+        );
+
+        let sq_fill = if dragged {
+            Color32::from_rgb(0x14, 0x16, 0x1c)
+        } else if b.enabled {
+            let tint = b.color.gamma_multiply(if resp.hovered() { 0.34 } else { 0.24 });
+            Color32::from_rgb(
+                (18u16 + tint.r() as u16).min(255) as u8,
+                (20u16 + tint.g() as u16).min(255) as u8,
+                (25u16 + tint.b() as u16).min(255) as u8,
+            )
+        } else if resp.hovered() {
+            Color32::from_rgb(0x20, 0x23, 0x2b)
         } else {
-            egui::Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 17.0), pos2(rect.right() - 9.0, rect.bottom() - 8.0))
+            Color32::from_rgb(0x14, 0x16, 0x1b)
         };
-        paint_inline_vu(painter, vu, peak, b.lit);
-    }
-    if let Some(m) = &info {
-        if compact || show_vu {
-            // Top right, left of the power dot (bottom band carries the name on compact or the VU meter).
-            crate::widgets::paint_mapping_badges(painter, pos2(power_rect.left() - 2.0, rect.top() + head_y + 6.0), true, m.key.as_deref(), m.midi.as_deref());
+        let sq_border = if hover_from.is_some() || touch_dragged {
+            Color32::WHITE
+        } else if b.enabled {
+            b.color
         } else {
-            crate::widgets::paint_mapping_badges(painter, pos2(rect.left() + 8.0, rect.bottom() - 11.5), false, m.key.as_deref(), m.midi.as_deref());
+            Color32::from_rgb(0x3a, 0x3f, 0x4b)
+        };
+        // Line 6 Helix iconic crisp bright white selection halo around the square block!
+        if selected {
+            painter.rect_stroke(
+                hx_sq.expand(3.0),
+                CornerRadius::same(7),
+                Stroke::new(2.2_f32, Color32::WHITE),
+                egui::StrokeKind::Outside,
+            );
         }
-    }
-    if b.toggleable {
-        // Switched on is a solid dot. A hollow grey ring is bypassed. `lit` (a loaded
-        // model actually sounding) is stricter and was leaving an enabled amp looking off.
-        painter.circle_filled(power_rect.center(), 5.5, if b.enabled { b.color } else { theme::BG });
-        painter.circle_stroke(power_rect.center(), 5.5, Stroke::new(if b.enabled { 2.0_f32 } else { 1.5_f32 }, if b.enabled { b.color } else { theme::MUTED }));
+        painter.rect_filled(hx_sq, CornerRadius::same(5), sq_fill);
+        if b.enabled {
+            // Vivid top category bar across the square (classic HX Edit block bevel)
+            let top_bar = egui::Rect::from_min_max(
+                pos2(hx_sq.left() + 1.0, hx_sq.top() + 1.0),
+                pos2(hx_sq.right() - 1.0, hx_sq.top() + 3.5),
+            );
+            painter.rect_filled(top_bar, CornerRadius::same(2), b.color);
+        }
+        painter.rect_stroke(
+            hx_sq,
+            CornerRadius::same(5),
+            Stroke::new(if b.enabled || selected { 1.8_f32 } else { 1.1_f32 }, sq_border),
+            egui::StrokeKind::Inside,
+        );
+        if let (Some(from), Some(here)) = (hover_from, pos_of(b.id)) {
+            let bar_x = if from < here { rect.right() + 2.0 } else { rect.left() - 2.0 };
+            painter.line_segment([pos2(bar_x, rect.top() + 4.0), pos2(bar_x, rect.bottom() - 4.0)], Stroke::new(3.0_f32, Color32::WHITE));
+        }
+
+        // Vector category icon inside the square
+        let icon_col = if b.enabled {
+            Color32::from_rgb(0xf2, 0xf5, 0xfa)
+        } else {
+            Color32::from_rgb(0x64, 0x6b, 0x78)
+        };
+        paint_helix_category_icon(painter, hx_sq.center(), hx_sq.width() * 0.28, &b.category, icon_col, b.color, b.enabled);
+
+        // Micro VU level strip along the bottom interior edge of the square when active
+        if let Some(peak) = b.peak.filter(|_| b.enabled) {
+            let vu = egui::Rect::from_min_max(
+                pos2(hx_sq.left() + 4.0, hx_sq.bottom() - 5.5),
+                pos2(hx_sq.right() - 4.0, hx_sq.bottom() - 2.5),
+            );
+            paint_inline_vu(painter, vu, peak, b.lit);
+        }
+
+        // Compact power indicator dot in top-right corner of the square
+        if b.toggleable {
+            let pr = if compact { 3.2 } else { 3.8 };
+            painter.circle_filled(power_rect.center(), pr, if b.enabled { b.color } else { Color32::from_rgb(0x0d, 0x0f, 0x13) });
+            painter.circle_stroke(
+                power_rect.center(),
+                pr,
+                Stroke::new(1.3_f32, if b.enabled { Color32::WHITE.gamma_multiply(0.85) } else { Color32::from_rgb(0x56, 0x5c, 0x6a) }),
+            );
+        }
+
+        // Centered model caption directly underneath the Helix square tile
+        paint_centered_title(
+            ui,
+            painter,
+            pos2(rect.center().x, rect.bottom() - if compact { 6.5 } else { 9.5 }),
+            &b.name,
+            if compact { 9.5 } else { 10.5 },
+            if selected {
+                Color32::WHITE
+            } else if b.enabled {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            },
+            rect.width() - 6.0,
+            !changes.is_empty(),
+        );
+
+        if let Some(m) = &info {
+            crate::widgets::paint_mapping_badges(
+                painter,
+                pos2(hx_sq.left() - 2.0, hx_sq.top() + 5.0),
+                true,
+                m.key.as_deref(),
+                m.midi.as_deref(),
+            );
+        }
+    } else {
+        let border = if hover_from.is_some() || touch_dragged {
+            theme::TEXT
+        } else if selected {
+            b.color
+        } else if b.enabled {
+            b.color.gamma_multiply(0.75)
+        } else {
+            Color32::from_rgb(65, 68, 76)
+        };
+        let fill = if dragged { theme::CARD.gamma_multiply(0.55) } else if resp.hovered() { theme::CARD_HOVER } else { theme::CARD };
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
+        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(if selected || hover_from.is_some() || touch_dragged { 2.0_f32 } else { 1.0_f32 }, border), egui::StrokeKind::Inside);
+        if let (Some(from), Some(here)) = (hover_from, pos_of(b.id)) {
+            let bar_x = if from < here { rect.right() + 2.0 } else { rect.left() - 2.0 };
+            painter.line_segment([pos2(bar_x, rect.top() + 4.0), pos2(bar_x, rect.bottom() - 4.0)], Stroke::new(3.0_f32, b.color));
+        }
+
+        painter.text(pos2(rect.left() + 10.0, rect.top() + head_y), egui::Align2::LEFT_TOP, &b.category, egui::FontId::proportional(9.5), if b.enabled { b.color } else { theme::MUTED });
+        paint_title(ui, painter, pos2(rect.left() + 10.0, rect.top() + title_y), &b.name, 12.5, if b.enabled { theme::TEXT } else { theme::MUTED }, rect.width() - 18.0, !changes.is_empty());
+
+        let show_vu = b.enabled && b.peak.is_some();
+        if let Some(peak) = b.peak.filter(|_| b.enabled) {
+            let vu = if compact {
+                egui::Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 8.0), pos2(rect.right() - 9.0, rect.bottom() - 4.0))
+            } else {
+                egui::Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 17.0), pos2(rect.right() - 9.0, rect.bottom() - 8.0))
+            };
+            paint_inline_vu(painter, vu, peak, b.lit);
+        }
+        if let Some(m) = &info {
+            if compact || show_vu {
+                // Top right, left of the power dot (bottom band carries the name on compact or the VU meter).
+                crate::widgets::paint_mapping_badges(painter, pos2(power_rect.left() - 2.0, rect.top() + head_y + 6.0), true, m.key.as_deref(), m.midi.as_deref());
+            } else {
+                crate::widgets::paint_mapping_badges(painter, pos2(rect.left() + 8.0, rect.bottom() - 11.5), false, m.key.as_deref(), m.midi.as_deref());
+            }
+        }
+        if b.toggleable {
+            // Switched on is a solid dot. A hollow grey ring is bypassed. `lit` (a loaded
+            // model actually sounding) is stricter and was leaving an enabled amp looking off.
+            painter.circle_filled(power_rect.center(), 5.5, if b.enabled { b.color } else { theme::BG });
+            painter.circle_stroke(power_rect.center(), 5.5, Stroke::new(if b.enabled { 2.0_f32 } else { 1.5_f32 }, if b.enabled { b.color } else { theme::MUTED }));
+        }
     }
 
     if dragged {
@@ -973,10 +1212,193 @@ pub fn small_arrow(ui: &mut egui::Ui) {
 fn arrow(ui: &mut egui::Ui, height: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(12.0, height), Sense::hover());
     let p = ui.painter();
+    if theme::is_helix() {
+        let d = if height <= 48.0 { FlowDensity::Compact } else { FlowDensity::Full };
+        let y = r.top() + hx_wire_offset(d);
+        p.line_segment([pos2(r.left() - 6.0, y), pos2(r.right() + 6.0, y)], Stroke::new(2.2_f32, theme::HX_SIGNAL_WIRE));
+        return;
+    }
     let y = r.center().y;
     let st = Stroke::new(1.4_f32, ARROW_COL);
     p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], st);
     arrow_head(p, pos2(r.right(), y), st);
+}
+
+// ── Line 6 Helix / HX Edit signal-flow geometry & vector category icons ─────────────────────────
+
+fn hx_wire_offset(d: FlowDensity) -> f32 {
+    match d {
+        FlowDensity::Full => 25.0,
+        FlowDensity::Compact => 16.0,
+    }
+}
+
+fn hx_block_square(rect: egui::Rect, d: FlowDensity) -> egui::Rect {
+    let side = match d {
+        FlowDensity::Full => 44.0,
+        FlowDensity::Compact => 28.0,
+    };
+    egui::Rect::from_center_size(pos2(rect.center().x, rect.top() + hx_wire_offset(d)), vec2(side, side))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_centered_title(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    text: &str,
+    size: f32,
+    color: Color32,
+    max_w: f32,
+    unsaved: bool,
+) {
+    let shown = if unsaved { format!("{text} *") } else { text.to_string() };
+    let color = if unsaved { super::unsaved::UNSAVED } else { color };
+    let mut job = egui::text::LayoutJob::simple_singleline(shown, egui::FontId::proportional(size), color);
+    job.wrap.max_width = max_w.max(12.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.fonts(|f| f.layout_job(job));
+    let pos = pos2(center.x - galley.size().x * 0.5, center.y - galley.size().y * 0.5);
+    painter.galley(pos, galley, color);
+}
+
+/// Draws crisp minimalist Line 6 Helix-inspired vector glyphs inside each square effect tile.
+fn paint_helix_category_icon(
+    p: &egui::Painter,
+    c: egui::Pos2,
+    r: f32,
+    category: &str,
+    fg: Color32,
+    accent: Color32,
+    enabled: bool,
+) {
+    let st = Stroke::new(1.7_f32, fg);
+    let thin = Stroke::new(1.3_f32, fg.gamma_multiply(0.8));
+    let dot_col = if enabled { accent } else { fg };
+    let cat = category.to_ascii_uppercase();
+
+    if cat.contains("AMP") || cat.contains("NAM") {
+        // Amp Head silhouette: chassis + front panel + 3 glowing mini knobs
+        let body = egui::Rect::from_center_size(c, vec2(r * 2.0, r * 1.45));
+        p.rect_stroke(body, CornerRadius::same(2), st, egui::StrokeKind::Inside);
+        let panel_y = body.top() + body.height() * 0.42;
+        p.line_segment([pos2(body.left() + 1.5, panel_y), pos2(body.right() - 1.5, panel_y)], thin);
+        for &dx in &[-0.5, 0.0, 0.5] {
+            p.circle_filled(pos2(c.x + dx * r, body.top() + body.height() * 0.22), 1.6, dot_col);
+        }
+        // Subtle grille slats below
+        let g_y = body.bottom() - body.height() * 0.25;
+        p.line_segment([pos2(body.left() + 4.0, g_y), pos2(body.right() - 4.0, g_y)], thin);
+    } else if cat.contains("CAB") {
+        // Speaker Cabinet: square box + speaker cone + dust cap
+        let box_r = egui::Rect::from_center_size(c, vec2(r * 1.85, r * 1.85));
+        p.rect_stroke(box_r, CornerRadius::same(2), st, egui::StrokeKind::Inside);
+        p.circle_stroke(c, r * 0.62, st);
+        p.circle_filled(c, r * 0.22, dot_col);
+    } else if cat.contains("DRIVE") || cat.contains("BOOST") || cat.contains("DIST") {
+        // Stompbox pedal: vertical housing + 2 top knobs + center footswitch circle
+        let box_r = egui::Rect::from_center_size(c, vec2(r * 1.45, r * 1.95));
+        p.rect_stroke(box_r, CornerRadius::same(2), st, egui::StrokeKind::Inside);
+        p.circle_filled(pos2(c.x - r * 0.34, box_r.top() + r * 0.42), 1.8, dot_col);
+        p.circle_filled(pos2(c.x + r * 0.34, box_r.top() + r * 0.42), 1.8, dot_col);
+        p.circle_stroke(pos2(c.x, box_r.bottom() - r * 0.55), r * 0.28, st);
+    } else if cat.contains("DYNAMICS") || cat.contains("COMP") || cat.contains("GATE") {
+        // Dynamics knee curve: linear slope bending into compressed ceiling
+        let pts = [
+            pos2(c.x - r * 0.9, c.y + r * 0.75),
+            pos2(c.x - r * 0.05, c.y - r * 0.25),
+            pos2(c.x + r * 0.9, c.y - r * 0.55),
+        ];
+        p.add(egui::Shape::line(pts.to_vec(), st));
+        p.circle_filled(pts[1], 2.2, dot_col);
+    } else if cat.contains("EQ") {
+        // Graphic EQ: 3 vertical fader tracks with staggered bright fader caps
+        for &(dx, fy) in &[(-0.62, -0.35), (0.0, 0.25), (0.62, -0.15)] {
+            let x = c.x + dx * r;
+            p.line_segment([pos2(x, c.y - r * 0.8), pos2(x, c.y + r * 0.8)], thin);
+            let cap = egui::Rect::from_center_size(pos2(x, c.y + fy * r), vec2(5.0, 3.0));
+            p.rect_filled(cap, CornerRadius::same(1), dot_col);
+        }
+    } else if cat.contains("MOD") {
+        // Smooth sine wave for Chorus / Phaser / Flanger / Tremolo
+        let mut pts = Vec::with_capacity(17);
+        for i in 0..=16 {
+            let t = i as f32 / 16.0;
+            let x = c.x - r * 0.95 + t * r * 1.9;
+            let y = c.y - (t * std::f32::consts::TAU).sin() * r * 0.55;
+            pts.push(pos2(x, y));
+        }
+        p.add(egui::Shape::line(pts, st));
+    } else if cat.contains("DELAY") {
+        // Descending echo tap bars (tall -> medium -> short)
+        for &(dx, h, a) in &[(-0.62, 0.80, 1.0_f32), (0.0, 0.52, 0.72), (0.62, 0.28, 0.45)] {
+            let x = c.x + dx * r;
+            p.line_segment(
+                [pos2(x, c.y + r * 0.7), pos2(x, c.y + r * 0.7 - h * r * 1.55)],
+                Stroke::new(2.4_f32, fg.gamma_multiply(a)),
+            );
+        }
+    } else if cat.contains("REVERB") {
+        // Concentric acoustic reflections / hall waves
+        p.circle_filled(pos2(c.x - r * 0.65, c.y), 2.2, dot_col);
+        for &rad in &[0.55_f32, 0.95, 1.35] {
+            let mut pts = Vec::with_capacity(9);
+            for i in 0..=8 {
+                let ang = -0.85 + (i as f32 / 8.0) * 1.70;
+                pts.push(pos2(c.x - r * 0.65 + ang.cos() * r * rad, c.y + ang.sin() * r * rad));
+            }
+            p.add(egui::Shape::line(pts, thin));
+        }
+    } else if cat.contains("PITCH") {
+        // Dual octave shift arrows (up + down)
+        let x1 = c.x - r * 0.42;
+        let x2 = c.x + r * 0.42;
+        p.line_segment([pos2(x1, c.y + r * 0.65), pos2(x1, c.y - r * 0.65)], st);
+        p.line_segment([pos2(x1 - 3.5, c.y - r * 0.25), pos2(x1, c.y - r * 0.65)], st);
+        p.line_segment([pos2(x1 + 3.5, c.y - r * 0.25), pos2(x1, c.y - r * 0.65)], st);
+        p.line_segment([pos2(x2, c.y - r * 0.65), pos2(x2, c.y + r * 0.65)], st);
+        p.line_segment([pos2(x2 - 3.5, c.y + r * 0.25), pos2(x2, c.y + r * 0.65)], st);
+        p.line_segment([pos2(x2 + 3.5, c.y + r * 0.25), pos2(x2, c.y + r * 0.65)], st);
+    } else if cat.contains("FILTER") {
+        // Resonant bandpass / wah sweep peak
+        let pts = [
+            pos2(c.x - r * 0.9, c.y + r * 0.65),
+            pos2(c.x - r * 0.35, c.y + r * 0.55),
+            pos2(c.x, c.y - r * 0.72),
+            pos2(c.x + r * 0.35, c.y + r * 0.55),
+            pos2(c.x + r * 0.9, c.y + r * 0.65),
+        ];
+        p.add(egui::Shape::line(pts.to_vec(), st));
+    } else if cat.contains("FREEZE") {
+        // Geometric 6-point crystal snowflake
+        for k in 0..3 {
+            let a = (k as f32) * std::f32::consts::FRAC_PI_3;
+            let dx = a.cos() * r * 0.85;
+            let dy = a.sin() * r * 0.85;
+            p.line_segment([pos2(c.x - dx, c.y - dy), pos2(c.x + dx, c.y + dy)], st);
+        }
+        p.circle_filled(c, 2.0, dot_col);
+    } else if cat.contains("ACOUSTIC") {
+        // Acoustic soundhole + rosette + bridge bar
+        p.circle_stroke(pos2(c.x, c.y - r * 0.12), r * 0.52, st);
+        p.line_segment([pos2(c.x - r * 0.6, c.y + r * 0.68), pos2(c.x + r * 0.6, c.y + r * 0.68)], st);
+    } else if cat.contains("FEEDBACK") {
+        // Harmonic feedback loop ring
+        p.circle_stroke(c, r * 0.65, st);
+        p.circle_filled(pos2(c.x + r * 0.65, c.y), 2.3, dot_col);
+    } else {
+        // Clean FX diamond fallback
+        let pts = [
+            pos2(c.x, c.y - r * 0.75),
+            pos2(c.x + r * 0.75, c.y),
+            pos2(c.x, c.y + r * 0.75),
+            pos2(c.x - r * 0.75, c.y),
+            pos2(c.x, c.y - r * 0.75),
+        ];
+        p.add(egui::Shape::line(pts.to_vec(), st));
+    }
 }
 
 /// A labelled live level bar for a card header ("Guitar In", "Rig Out"), as the INPUT and OUTPUT

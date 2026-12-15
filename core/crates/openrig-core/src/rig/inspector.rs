@@ -124,11 +124,23 @@ pub fn show_inspector_stack(ui: &mut egui::Ui, view: &FlowView, filter: Inspecto
 
 /// The shared card frame: highlighted in `color` while selected.
 pub fn card_frame(selected: bool, color: Color32) -> egui::Frame {
-    egui::Frame::default()
-        .fill(theme::PANEL)
-        .corner_radius(CornerRadius::same(12))
-        .stroke(if selected { Stroke::new(1.5_f32, color) } else { Stroke::new(1.0_f32, Color32::from_rgb(45, 48, 56)) })
-        .inner_margin(egui::Margin::symmetric(16, 12))
+    if theme::is_helix() {
+        egui::Frame::default()
+            .fill(theme::HX_PANEL)
+            .corner_radius(CornerRadius::same(5))
+            .stroke(if selected {
+                Stroke::new(1.5_f32, color.gamma_multiply(0.85))
+            } else {
+                Stroke::new(1.0_f32, theme::HX_LINE)
+            })
+            .inner_margin(egui::Margin::symmetric(14, 10))
+    } else {
+        egui::Frame::default()
+            .fill(theme::PANEL)
+            .corner_radius(CornerRadius::same(12))
+            .stroke(if selected { Stroke::new(1.5_f32, color) } else { Stroke::new(1.0_f32, Color32::from_rgb(45, 48, 56)) })
+            .inner_margin(egui::Margin::symmetric(16, 12))
+    }
 }
 
 /// Colour bar + small overline + big title, as every card starts. Call inside a horizontal row
@@ -140,16 +152,18 @@ pub fn card_header(ui: &mut egui::Ui, color: Color32, lit: bool, overline: &str,
 /// [`card_header`] for a card with unsaved changes (`changes` = what differs from the saved
 /// preset; empty = none): the title turns red with a `*`, and its hover lists them.
 pub fn card_header_unsaved(ui: &mut egui::Ui, color: Color32, lit: bool, overline: &str, title: &str, changes: &[String]) {
-    let (bar, _) = ui.allocate_exact_size(vec2(5.0, 30.0), Sense::hover());
-    ui.painter().rect_filled(bar, CornerRadius::same(3), if lit { color } else { theme::MUTED });
+    let helix = theme::is_helix();
+    let (bar, _) = ui.allocate_exact_size(vec2(if helix { 4.0 } else { 5.0 }, 30.0), Sense::hover());
+    ui.painter().rect_filled(bar, CornerRadius::same(if helix { 1 } else { 3 }), if lit { color } else { theme::MUTED });
     ui.vertical(|ui| {
-        ui.label(RichText::new(overline).size(10.0).color(theme::MUTED));
+        let cat_col = if helix && lit { color } else { theme::MUTED };
+        ui.label(RichText::new(overline).size(10.0).strong().color(cat_col));
         match super::unsaved::hover_line(changes) {
             None => {
-                ui.label(RichText::new(title).size(16.5).strong().color(if lit { theme::TEXT } else { theme::MUTED }));
+                ui.label(RichText::new(title).size(if helix { 15.5 } else { 16.5 }).strong().color(if lit { theme::TEXT } else { theme::MUTED }));
             }
             Some(line) => {
-                ui.label(RichText::new(format!("{title} *")).size(16.5).strong().color(super::unsaved::UNSAVED)).on_hover_text(line);
+                ui.label(RichText::new(format!("{title} *")).size(if helix { 15.5 } else { 16.5 }).strong().color(super::unsaved::UNSAVED)).on_hover_text(line);
             }
         }
     });
